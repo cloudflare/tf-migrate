@@ -142,6 +142,12 @@ func RunMigrate(resources string, yes bool, targetProviderVersion string, versio
 	if err := hoistImportBlocksToRoot(generatedDir, resourceList, zoneID); err != nil {
 		printYellow("Warning: Failed to hoist import blocks to root: %v", err)
 	}
+	// tf-migrate --recursive moves import blocks out of child modules itself,
+	// so some arrive in root main.tf without passing through the hoist above.
+	// Resolve their <zone_id> placeholders too.
+	if err := resolveRootZoneIDPlaceholders(filepath.Join(generatedDir, "main.tf"), zoneID); err != nil {
+		printYellow("Warning: Failed to resolve <zone_id> placeholders in root main.tf: %v", err)
+	}
 
 	// Clean up backup files
 	if err := filepath.Walk(generatedDir, func(path string, info os.FileInfo, err error) error {
@@ -522,6 +528,41 @@ func hoistImportBlocksToRoot(generatedDir string, resourceList []string, zoneID 
 	}
 
 	printSuccess("Hoisted %d import block(s) to root main.tf", len(hoisted))
+	return nil
+}
+
+// resolveRootZoneIDPlaceholders replaces <zone_id> in the id of import blocks
+// in root main.tf with the real zone ID.
+func resolveRootZoneIDPlaceholders(mainTFPath, zoneID string) error {
+	if zoneID == "" {
+		return nil
+	}
+	content, err := os.ReadFile(mainTFPath)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(content), "\n")
+	n := 0
+	inImport := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case trimmed == "import {":
+			inImport = true
+		case inImport && trimmed == "}":
+			inImport = false
+		case inImport && strings.HasPrefix(trimmed, "id") && strings.Contains(line, "<zone_id>"):
+			lines[i] = strings.ReplaceAll(line, "<zone_id>", zoneID)
+			n++
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := os.WriteFile(mainTFPath, []byte(strings.Join(lines, "\n")), permFile); err != nil {
+		return err
+	}
+	printSuccess("Resolved <zone_id> in %d import block(s) in root main.tf", n)
 	return nil
 }
 
