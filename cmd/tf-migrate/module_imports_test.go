@@ -96,6 +96,34 @@ module "each" {
 		assert.Contains(t, readFile(t, filepath.Join(dir, "main.tf")), `id = "z-default/always_use_https"`)
 	})
 
+	// argo and tiered_cache write the zone_id expression as the import id, so
+	// the module argument replaces it and no <zone_id> placeholder is left.
+	t.Run("tiered caching import id", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{
+			"main.tf": "module \"m\" {\n  source  = \"./mod\"\n  zone_id = \"z-1\"\n}\n",
+			"mod/main.tf": `variable "zone_id" {}
+
+resource "cloudflare_argo" "a" {
+  zone_id        = var.zone_id
+  smart_routing  = "on"
+  tiered_caching = "on"
+}
+
+resource "cloudflare_tiered_cache" "t" {
+  zone_id    = var.zone_id
+  cache_type = "generic"
+}
+`,
+		})
+		runSymlinkMigration(t, config{configDir: dir, outputDir: dir})
+		got := readFile(t, filepath.Join(dir, "main.tf"))
+		assert.Equal(t, 2, importCount(got), got)
+		assert.Contains(t, got, "to = module.m.cloudflare_argo_tiered_caching.a_tiered\n  id = \"z-1\"")
+		assert.Contains(t, got, "to = module.m.cloudflare_argo_tiered_caching.t\n  id = \"z-1\"")
+		assert.NotContains(t, got, "<zone_id>")
+		assert.Equal(t, 0, importCount(readFile(t, filepath.Join(dir, "mod", "main.tf"))))
+	})
+
 	// Blocks that can't be written in the caller stay in the module.
 	for _, tc := range []struct {
 		name   string

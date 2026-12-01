@@ -31,5 +31,5 @@ resource "cloudflare_argo_tiered_caching" "generic_with_lifecycle" {
 
 import {
   to = cloudflare_argo_tiered_caching.generic_with_lifecycle
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }

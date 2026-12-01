@@ -30,7 +30,7 @@ resource "cloudflare_argo_tiered_caching" "smart" {
 
 import {
   to = cloudflare_argo_tiered_caching.smart
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }
 
 resource "cloudflare_tiered_cache" "off" {
@@ -45,7 +45,7 @@ resource "cloudflare_argo_tiered_caching" "off" {
 
 import {
   to = cloudflare_argo_tiered_caching.off
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }
 
 resource "cloudflare_tiered_cache" "generic" {
@@ -60,7 +60,7 @@ resource "cloudflare_argo_tiered_caching" "generic" {
 
 import {
   to = cloudflare_argo_tiered_caching.generic
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }
 
 resource "cloudflare_tiered_cache" "variable" {
@@ -86,5 +86,5 @@ resource "cloudflare_argo_tiered_caching" "lifecycle" {
 
 import {
   to = cloudflare_argo_tiered_caching.lifecycle
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }

@@ -59,7 +59,7 @@ resource "cloudflare_argo_tiered_caching" "both_attributes_tiered" {
 
 import {
   to = cloudflare_argo_tiered_caching.both_attributes_tiered
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }
 
 resource "cloudflare_argo_smart_routing" "neither_attribute" {
@@ -121,7 +121,7 @@ resource "cloudflare_argo_tiered_caching" "both_with_lifecycle_tiered" {
 
 import {
   to = cloudflare_argo_tiered_caching.both_with_lifecycle_tiered
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }
 
 resource "cloudflare_argo_smart_routing" "smart_routing_off" {
@@ -171,5 +171,5 @@ resource "cloudflare_argo_tiered_caching" "both_mixed_values_tiered" {
 
 import {
   to = cloudflare_argo_tiered_caching.both_mixed_values_tiered
-  id = "<zone_id>"
+  id = var.cloudflare_zone_id
 }

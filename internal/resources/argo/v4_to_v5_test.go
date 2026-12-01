@@ -78,6 +78,34 @@ import {
 `,
 			},
 			{
+				Name: "Both attributes - zone_id expression is reused in the import id",
+				Input: `
+resource "cloudflare_argo" "both" {
+  zone_id        = var.zone_id
+  smart_routing  = "on"
+  tiered_caching = "on"
+}
+`,
+				Expected: `
+resource "cloudflare_argo_smart_routing" "both" {
+  zone_id = var.zone_id
+  value   = "on"
+}
+moved {
+  from = cloudflare_argo.both
+  to   = cloudflare_argo_smart_routing.both
+}
+resource "cloudflare_argo_tiered_caching" "both_tiered" {
+  zone_id = var.zone_id
+  value   = "on"
+}
+import {
+  to = cloudflare_argo_tiered_caching.both_tiered
+  id = var.zone_id
+}
+`,
+			},
+			{
 				Name: "Neither attribute - defaults to smart_routing with value off",
 				Input: `
 resource "cloudflare_argo" "default" {

@@ -203,28 +203,25 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 // The derived resource is new to the configuration but already exists at the
 // API, so without an import block the first apply would try to create it.
 func (m *V4ToV5Migrator) argoImportBlock(ctx *transform.Context, body *hclwrite.Body, resourceName string) *hclwrite.Block {
-	// Resolve zone_id when it is a literal so the user has nothing to fill in.
-	zoneID := "<zone_id>"
+	// The import id is the zone ID, so reuse the zone_id expression as is.
+	// A var.* reference stays resolvable when tf-migrate moves the import
+	// block out of a module (var.* is replaced by the module argument).
 	if zoneAttr := body.GetAttribute("zone_id"); zoneAttr != nil {
-		if extracted := tfhcl.ExtractStringFromAttribute(zoneAttr); len(extracted) == 32 {
-			zoneID = extracted
-		}
+		return tfhcl.CreateImportBlockWithTokens("cloudflare_argo_tiered_caching", resourceName,
+			zoneAttr.Expr().BuildTokens(nil))
 	}
 
-	if zoneID == "<zone_id>" {
-		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
-			Severity: hcl.DiagWarning,
-			Summary: fmt.Sprintf(
-				"Action required: complete the import block for cloudflare_argo_tiered_caching.%s",
-				resourceName),
-			Detail: fmt.Sprintf(
-				"zone_id is an expression, so it could not be resolved into the generated "+
-					"import block for cloudflare_argo_tiered_caching.%s.\n\n"+
-					"Replace the <zone_id> placeholder with the zone ID before running "+
-					"terraform apply, or the apply will fail.",
-				resourceName),
-		})
-	}
-
-	return tfhcl.CreateImportBlock("cloudflare_argo_tiered_caching", resourceName, zoneID)
+	ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+		Severity: hcl.DiagWarning,
+		Summary: fmt.Sprintf(
+			"Action required: complete the import block for cloudflare_argo_tiered_caching.%s",
+			resourceName),
+		Detail: fmt.Sprintf(
+			"zone_id is not set, so it could not be written into the generated "+
+				"import block for cloudflare_argo_tiered_caching.%s.\n\n"+
+				"Replace the <zone_id> placeholder with the zone ID before running "+
+				"terraform apply, or the apply will fail.",
+			resourceName),
+	})
+	return tfhcl.CreateImportBlock("cloudflare_argo_tiered_caching", resourceName, "<zone_id>")
 }

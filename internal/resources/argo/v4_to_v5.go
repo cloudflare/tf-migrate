@@ -2,6 +2,7 @@ package argo
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -67,19 +68,18 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		newBlocks = append(newBlocks, m.createSmartRoutingBlock(block, resourceName, true)...)
 		newBlocks = append(newBlocks, m.createTieredCachingBlock(block, tieredName, false)...)
 
-		// Extract zone_id from the original block so the import block and
-		// diagnostic message use the real value when it is a literal string.
+		// The import id is the zone ID, so reuse the zone_id expression as is.
+		// A var.* reference stays resolvable when tf-migrate moves the import
+		// block out of a module (var.* is replaced by the module argument).
 		zoneID := "<zone_id>"
+		var importBlock *hclwrite.Block
 		if zoneAttr := body.GetAttribute("zone_id"); zoneAttr != nil {
-			extracted := tfhcl.ExtractStringFromAttribute(zoneAttr)
-			if len(extracted) == 32 {
-				zoneID = extracted
-			}
+			idTokens := zoneAttr.Expr().BuildTokens(nil)
+			zoneID = strings.TrimSpace(string(idTokens.Bytes()))
+			importBlock = tfhcl.CreateImportBlockWithTokens("cloudflare_argo_tiered_caching", tieredName, idTokens)
+		} else {
+			importBlock = tfhcl.CreateImportBlock("cloudflare_argo_tiered_caching", tieredName, zoneID)
 		}
-
-		// Generate an import block so the user only needs to fill in the
-		// zone_id placeholder (already resolved when it's a literal).
-		importBlock := tfhcl.CreateImportBlock("cloudflare_argo_tiered_caching", tieredName, zoneID)
 		newBlocks = append(newBlocks, importBlock)
 
 		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
@@ -96,10 +96,8 @@ Before running terraform apply, verify the import block in that file:
 
   import {
     to = cloudflare_argo_tiered_caching.%s
-    id = "%s"
-  }
-
-If zone_id is a variable reference, replace <zone_id> with the actual zone ID.`, resourceName, tieredName, ctx.FilePath, tieredName, zoneID),
+    id = %s
+  }`, resourceName, tieredName, ctx.FilePath, tieredName, zoneID),
 		})
 	} else if smartRoutingAttr != nil {
 		// Only smart_routing

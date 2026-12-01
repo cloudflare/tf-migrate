@@ -29,7 +29,7 @@ resource "cloudflare_argo_tiered_caching" "example" {
 }
 import {
   to = cloudflare_argo_tiered_caching.example
-  id = "<zone_id>"
+  id = "test-zone-id"
 }
  `,
 		},
@@ -51,7 +51,7 @@ resource "cloudflare_argo_tiered_caching" "example" {
 }
 import {
   to = cloudflare_argo_tiered_caching.example
-  id = "<zone_id>"
+  id = "test-zone-id"
 }
  `,
 		},
@@ -73,7 +73,7 @@ resource "cloudflare_argo_tiered_caching" "example" {
 }
 import {
   to = cloudflare_argo_tiered_caching.example
-  id = "<zone_id>"
+  id = "test-zone-id"
 }
 `,
 		},
@@ -103,7 +103,7 @@ resource "cloudflare_argo_tiered_caching" "off" {
 }
 import {
   to = cloudflare_argo_tiered_caching.off
-  id = "<zone_id>"
+  id = "zone1"
 }
 
 resource "cloudflare_tiered_cache" "smart" {
@@ -116,7 +116,7 @@ resource "cloudflare_argo_tiered_caching" "smart" {
 }
 import {
   to = cloudflare_argo_tiered_caching.smart
-  id = "<zone_id>"
+  id = "zone2"
 }
 
 resource "cloudflare_tiered_cache" "generic" {
@@ -129,7 +129,7 @@ resource "cloudflare_argo_tiered_caching" "generic" {
 }
 import {
   to = cloudflare_argo_tiered_caching.generic
-  id = "<zone_id>"
+  id = "zone3"
 }
 
 `,
@@ -162,7 +162,7 @@ resource "cloudflare_argo_tiered_caching" "example" {
 }
 import {
   to = cloudflare_argo_tiered_caching.example
-  id = "<zone_id>"
+  id = cloudflare_zone.example.id
 }
 `,
 		},
