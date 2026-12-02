@@ -228,8 +228,12 @@ func applyPostMigrationPatches(repoRoot, generatedDir string, resources []string
 					continue
 				}
 				fileContent := string(content)
-				// Find the resource block and inject after the opening brace
+				// Find the resource block and inject after the opening brace.
+				// The target is "type.name", or just "type" for the first block of that type.
 				marker := fmt.Sprintf("resource \"%s\"", targetResource)
+				if typ, name, ok := strings.Cut(targetResource, "."); ok {
+					marker = fmt.Sprintf("resource \"%s\" \"%s\"", typ, name)
+				}
 				if idx := strings.Index(fileContent, marker); idx >= 0 {
 					// Find the opening brace after the resource declaration
 					braceIdx := strings.Index(fileContent[idx:], "{")

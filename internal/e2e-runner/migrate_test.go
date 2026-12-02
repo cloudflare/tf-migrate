@@ -547,3 +547,32 @@ import {
 		})
 	}
 }
+
+func TestApplyPostMigrationPatchesTypeAndName(t *testing.T) {
+	repo, gen := t.TempDir(), t.TempDir()
+	patchDir := filepath.Join(repo, "integration", "v4_to_v5", "testdata", "org", "postmigrate")
+	if err := os.MkdirAll(patchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(patchDir, "x.patch"), []byte("cloudflare_org.test\n  flag = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(gen, "org"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tf := filepath.Join(gen, "org", "org.tf")
+	in := "resource \"cloudflare_org\" \"other\" {\n}\n\nresource \"cloudflare_org\" \"test\" {\n  name = \"x\"\n}\n"
+	if err := os.WriteFile(tf, []byte(in), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := applyPostMigrationPatches(repo, gen, []string{"org"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := os.ReadFile(tf)
+	want := "resource \"cloudflare_org\" \"other\" {\n}\n\nresource \"cloudflare_org\" \"test\" {\n  flag = true\n  name = \"x\"\n}\n"
+	if string(got) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
