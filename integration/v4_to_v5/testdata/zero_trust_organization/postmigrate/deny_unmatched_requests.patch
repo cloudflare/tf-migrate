@@ -1,0 +1,3 @@
+cloudflare_zero_trust_organization.test
+  # Default Deny is enforced on the test account; leaving this unset would turn it off.
+  deny_unmatched_requests = true
