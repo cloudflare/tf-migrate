@@ -28,6 +28,14 @@ exemptions:
       - '&.*->.*&amp;'        # & -> &amp; (reverse direction)
     enabled: true
 
+  # The alerting API returns webhook URLs redacted to "https://host/...", so
+  # the provider reads a value that never matches the configured URL.
+  - name: "webhook_url_redacted"
+    description: "The API returns notification webhook URLs redacted to the scheme and host followed by '/...'. The provider stores the redacted value, so every plan shows the configured URL being set again. The webhook itself is unchanged."
+    patterns:
+      - 'url\s+= "[^"]*/\.\.\." -> "'
+    enabled: true
+
 # Global settings
 settings:
   apply_exemptions: true

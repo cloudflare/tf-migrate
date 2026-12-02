@@ -557,6 +557,13 @@ func hasOnlyComputedChangesWithExemptions(planOutput string, config *DriftExempt
 			currentResourceName = matches[1]
 			skipCurrentResource = false // Reset skip flag for new resource
 
+			// A data source read deferred to apply time is a consequence of
+			// changes elsewhere in the plan, not drift of its own.
+			if strings.Contains(line, "will be read during apply") {
+				skipCurrentResource = true
+				continue
+			}
+
 			// Extract resource type (e.g., cloudflare_zone from module.foo.cloudflare_zone.example)
 			parts := strings.Split(matches[1], ".")
 			if len(parts) >= 2 {

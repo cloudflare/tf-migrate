@@ -428,6 +428,19 @@ Plan: 0 to add, 1 to change, 0 to destroy.
 			wantOnlyComputed:        true,
 			wantTriggeredExemptions: map[string]int{"zone-specific": 1},
 		},
+		{
+			name: "data source read during apply is not drift",
+			planOutput: `
+  # module.idp.data.cloudflare_zero_trust_access_identity_provider.by_name will be read during apply
+  # (depends on a resource or a module with changes pending)
+ <= data "cloudflare_zero_trust_access_identity_provider" "by_name" {
+      + account_id           = "abc"
+      + identity_provider_id = "def"
+    }
+`,
+			wantOnlyComputed:        true,
+			wantTriggeredExemptions: map[string]int{},
+		},
 	}
 
 	for _, tt := range tests {
@@ -1123,5 +1136,33 @@ Plan: 0 to add, 2 to change, 0 to destroy.
 				t.Errorf("DetectResourcesFromPlan() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestGlobalExemptionWebhookURLRedacted(t *testing.T) {
+	config, err := loadConfigFromFile(filepath.Join("..", "..", "e2e", "global-drift-exemptions.yaml"), "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := compilePatterns(config); err != nil {
+		t.Fatal(err)
+	}
+	plan := func(from string) string {
+		return `
+  # module.n.cloudflare_notification_policy_webhooks.w will be updated in-place
+  ~ resource "cloudflare_notification_policy_webhooks" "w" {
+      ~ url          = "` + from + `" -> "https://example.com/post"
+    }
+`
+	}
+
+	onlyComputed, triggered, _, _, _ := hasOnlyComputedChangesWithExemptions(plan("https://example.com/..."), config)
+	if !onlyComputed || triggered["webhook_url_redacted"] != 1 {
+		t.Errorf("redacted url: onlyComputed = %v, triggered = %v", onlyComputed, triggered)
+	}
+
+	onlyComputed, _, _, _, _ = hasOnlyComputedChangesWithExemptions(plan("https://example.com/old"), config)
+	if onlyComputed {
+		t.Error("a real url change must not be exempted")
 	}
 }
