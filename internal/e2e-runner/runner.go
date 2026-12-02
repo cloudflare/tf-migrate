@@ -1257,16 +1257,7 @@ func findResourcesInZones(stateJSON string, zoneIDs map[string]bool, skip map[st
 				continue
 			}
 
-			addr := r.Type + "." + r.Name
-			if r.Module != "" {
-				addr = r.Module + "." + addr
-			}
-			switch k := inst.IndexKey.(type) {
-			case string:
-				addr = fmt.Sprintf("%s[%q]", addr, k)
-			case float64:
-				addr = fmt.Sprintf("%s[%d]", addr, int(k))
-			}
+			addr := stateAddress(r.Module, r.Type, r.Name, inst.IndexKey)
 
 			if skip[addr] || seen[addr] {
 				continue
@@ -1764,6 +1755,12 @@ func runV4Tests(ctx *testContext) error {
 
 	if err := healCorruptedLeakedCredentialCheckRuleState(v4TF); err != nil {
 		printYellow("Warning: health check for leaked_credential_check_rule state failed: %v", err)
+	}
+
+	if ctx.env.Email != "" && ctx.env.APIKey != "" {
+		if _, err := healDeletedCertificatePackState(v4TF, apiCertificatePackStatus(ctx.env)); err != nil {
+			printYellow("Warning: health check for cloudflare_certificate_pack state failed: %v", err)
+		}
 	}
 
 	// Run terraform plan
