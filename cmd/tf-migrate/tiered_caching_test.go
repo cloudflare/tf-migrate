@@ -247,7 +247,63 @@ resource "cloudflare_argo" "a" {
 		got := readFile(t, filepath.Join(dir, "main.tf"))
 		assert.Equal(t, 1, resourceCount(got, "cloudflare_argo_tiered_caching"), got)
 		assert.Contains(t, got, "to   = cloudflare_argo_tiered_caching.a")
-		assert.Contains(t, summaries(diags), "Check for a second tiered caching resource for cloudflare_argo.a")
+		// No cloudflare_tiered_cache anywhere in the run: nothing to warn about.
+		assert.NotContains(t, summaries(diags), "Check for a second tiered caching resource")
+	})
+
+	// The blank lines left by removed blocks are collapsed, but not blank lines
+	// the file already had, such as those inside a heredoc.
+	t.Run("heredoc blank lines are kept", func(t *testing.T) {
+		heredoc := "locals {\n  script = <<-EOT\n    first\n\n\n\n    second\n  EOT\n}\n"
+		dir := writeTree(t, map[string]string{"main.tf": heredoc + `
+resource "cloudflare_argo" "a" {
+  zone_id        = var.zone_id
+  smart_routing  = "on"
+  tiered_caching = "on"
+}
+
+resource "cloudflare_tiered_cache" "t" {
+  zone_id    = var.zone_id
+  cache_type = "smart"
+}
+`})
+		migrateTree(t, dir)
+		got := readFile(t, filepath.Join(dir, "main.tf"))
+		assert.Equal(t, 1, resourceCount(got, "cloudflare_argo_tiered_caching"), got)
+		assert.Contains(t, got, "    first\n\n\n\n    second\n", got)
+		// Runs up to the longest the file already had (3, in the heredoc) are
+		// allowed, as in the pipeline; nothing longer is left behind.
+		assert.NotContains(t, got, "\n\n\n\n\n", got)
+	})
+
+	// Terraform rejects two moved blocks with the same to, so only the first
+	// tiered_caching-only cloudflare_argo is moved to the kept resource.
+	t.Run("two tiered_caching-only argo on one zone", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{"main.tf": `
+resource "cloudflare_argo" "a" {
+  zone_id        = var.zone_id
+  tiered_caching = "on"
+}
+
+resource "cloudflare_argo" "b" {
+  zone_id        = var.zone_id
+  tiered_caching = "on"
+}
+
+resource "cloudflare_tiered_cache" "t" {
+  zone_id    = var.zone_id
+  cache_type = "smart"
+}
+`})
+		diags := migrateTree(t, dir)
+		got := readFile(t, filepath.Join(dir, "main.tf"))
+
+		assert.Equal(t, 1, strings.Count(got, "to   = cloudflare_argo_tiered_caching.t"), got)
+		assert.Contains(t, got, "from = cloudflare_argo.a\n  to   = cloudflare_argo_tiered_caching.t")
+		assert.Contains(t, got, "from = cloudflare_argo.b\n  to   = cloudflare_argo_tiered_caching.b")
+		assert.Contains(t, got, `resource "cloudflare_argo_tiered_caching" "b"`)
+		assert.NotContains(t, got, `resource "cloudflare_argo_tiered_caching" "a"`)
+		assert.Contains(t, summaries(diags), "Action required: second tiered caching resource for cloudflare_argo.b")
 	})
 
 	t.Run("re-run is a no-op", func(t *testing.T) {

@@ -243,5 +243,9 @@ import {
   or `"on"` vs `"off"`), the `cloudflare_tiered_cache` value is kept and an
   `Action required` warning is printed
 - The two are treated as the same zone only in the same directory, with the same
-  `zone_id` expression and the same `count`/`for_each`. Otherwise both are kept,
-  and tf-migrate warns that the zone may have a second tiered caching resource
+  `zone_id` expression and the same `count`/`for_each`. Otherwise both are kept.
+  If the run migrated a `cloudflare_tiered_cache` that could not be matched,
+  tf-migrate warns that the zone may have a second tiered caching resource
+- Only one `moved` block can point at the kept resource. If two `cloudflare_argo`
+  with only `tiered_caching` match it, the second is left as is, with an
+  `Action required` warning

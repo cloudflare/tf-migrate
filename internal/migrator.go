@@ -17,7 +17,11 @@ type Migrator struct {
 // Key format: "resourceType:sourceVersion:targetVersion"
 var migrators = make(map[string]*Migrator)
 
-// GetMigrator returns a new instance of the migrator for the given resource type and versions
+// GetMigrator returns the registered migrator for the given resource type and
+// versions. It is the instance passed to RegisterMigrator, shared by every
+// caller, not a new one: migrators that record state while transforming (see
+// transform.InstanceRenamer and transform.TieredCachingRecorder) rely on
+// postprocessing reading the same instance.
 func GetMigrator(resourceType string, sourceVersion string, targetVersion string) transform.ResourceTransformer {
 	key := fmt.Sprintf("%s:%s:%s", resourceType, sourceVersion, targetVersion)
 	if reg, ok := migrators[key]; ok {
@@ -26,7 +30,8 @@ func GetMigrator(resourceType string, sourceVersion string, targetVersion string
 	return nil
 }
 
-// GetAllMigrators returns new instances of all migrators for the specified versions
+// GetAllMigrators returns the registered migrators for the specified versions,
+// the same shared instances GetMigrator returns.
 func GetAllMigrators(sourceVersion string, targetVersion string, resources ...string) []transform.ResourceTransformer {
 	result := make([]transform.ResourceTransformer, 0)
 

@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
+	"github.com/cloudflare/tf-migrate/internal/handlers"
 	"github.com/cloudflare/tf-migrate/internal/resources/argo"
 	"github.com/cloudflare/tf-migrate/internal/transform"
 	tfhcl "github.com/cloudflare/tf-migrate/internal/transform/hcl"
@@ -18,7 +18,13 @@ import (
 
 const argoTieredCachingType = "cloudflare_argo_tiered_caching"
 
-var extraBlankLines = regexp.MustCompile(`\n{3,}`)
+// tieredCachingFile is a migrated file this step may edit.
+type tieredCachingFile struct {
+	*migratedFile
+	// blank is the file's blank-line layout before any block is removed, so
+	// only the blank lines left by removed blocks are collapsed afterwards.
+	blank handlers.BlankLineLimits
+}
 
 // dedupeTieredCaching keeps one cloudflare_argo_tiered_caching per zone when a
 // module had both a v4 cloudflare_argo that sets tiered_caching and a v4
@@ -38,17 +44,23 @@ var extraBlankLines = regexp.MustCompile(`\n{3,}`)
 //
 // Two resources manage the same zone when they are in the same directory, with
 // the same zone_id expression and the same count or for_each. A
-// cloudflare_argo with no match is left as is, with a warning: the zone may
-// still have a cloudflare_tiered_cache in another module or state.
+// cloudflare_argo with no match is left as is. When the run has a
+// cloudflare_tiered_cache it couldn't be matched to (another module, or a
+// different zone_id expression), a warning says the zone may have both.
+//
+// Terraform rejects two moved blocks with the same to, so only the first
+// tiered_caching-only cloudflare_argo per kept resource is moved to it. Any
+// other is left as is, with a warning.
 //
 // It runs before import blocks are moved out of child modules, so every block
 // it edits is still next to its resource. records come from the migrators'
-// TieredCachingRecorders; they are drained even on a dry run, so they do not
-// carry over to the next run.
+// TieredCachingRecorders. They are drained from every registered migrator, not
+// only those --resources selects, and even on a dry run, so none carry over to
+// the next run.
 func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, diags hcl.Diagnostics) hcl.Diagnostics {
 	var records []transform.TieredCachingRecord
-	providers := getProviders(cfg.resourcesToMigrate...)
-	for _, m := range providers.GetAllMigrators(cfg.sourceVersion, cfg.targetVersion, cfg.resourcesToMigrate...) {
+	providers := getProviders()
+	for _, m := range providers.GetAllMigrators(cfg.sourceVersion, cfg.targetVersion) {
 		if r, ok := m.(transform.TieredCachingRecorder); ok {
 			records = append(records, r.TakeTieredCachingRecords()...)
 		}
@@ -75,8 +87,8 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 		byDir[absDir(out)] = append(byDir[absDir(out)], entry{r, out})
 	}
 
-	files := map[string]*migratedFile{}
-	load := func(path string) *migratedFile {
+	files := map[string]*tieredCachingFile{}
+	load := func(path string) *tieredCachingFile {
 		if mf, ok := files[path]; ok {
 			return mf
 		}
@@ -91,10 +103,25 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 			files[path] = nil
 			return nil
 		}
-		files[path] = &migratedFile{path: path, file: f}
+		files[path] = &tieredCachingFile{
+			migratedFile: &migratedFile{path: path, file: f},
+			blank:        handlers.MeasureBlankLines(content),
+		}
 		return files[path]
 	}
 
+	tieredCacheDirs := map[string]bool{} // directories with a cloudflare_tiered_cache
+	for dir, entries := range byDir {
+		for _, e := range entries {
+			if e.rec.ArgoName == "" {
+				tieredCacheDirs[displayPath(cfg, dir)] = true
+			}
+		}
+	}
+
+	// claimed maps a kept resource (file + name) to the cloudflare_argo whose
+	// moved block now points at it.
+	claimed := map[string]string{}
 	dropped := map[string]bool{} // file + "\x00" + argo name of resolved import warnings
 	var out hcl.Diagnostics
 	for _, dir := range sortedKeys(byDir) {
@@ -119,25 +146,44 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 			}
 			argoAddr := argoTieredCachingType + "." + a.rec.Name
 			if owner == nil {
-				out = append(out, &hcl.Diagnostic{
-					Severity: hcl.DiagWarning,
-					Summary:  fmt.Sprintf("Check for a second tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName),
-					Detail: fmt.Sprintf("cloudflare_argo.%s sets tiered_caching, which is now %s. In v4, "+
-						"cloudflare_tiered_cache wrote the same setting, and it is migrated to a "+
-						"cloudflare_argo_tiered_caching too. No cloudflare_tiered_cache for the same zone was "+
-						"found in %s. If one exists in another module or state, keep only one "+
-						"cloudflare_argo_tiered_caching per zone: remove %s (and its import or moved block).",
-						a.rec.ArgoName, argoAddr, displayPath(cfg, dir), argoAddr),
-				})
+				if len(tieredCacheDirs) > 0 {
+					out = append(out, &hcl.Diagnostic{
+						Severity: hcl.DiagWarning,
+						Summary:  fmt.Sprintf("Check for a second tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName),
+						Detail: fmt.Sprintf("cloudflare_argo.%s sets tiered_caching, which is now %s. In v4, "+
+							"cloudflare_tiered_cache wrote the same setting, and it is migrated to a "+
+							"cloudflare_argo_tiered_caching too. This run migrated cloudflare_tiered_cache in:\n\n  %s\n\n"+
+							"but none in %s with the same zone_id and count/for_each. If one of them manages the "+
+							"same zone, keep only one cloudflare_argo_tiered_caching for it: remove %s (and its "+
+							"import or moved block).",
+							a.rec.ArgoName, argoAddr, strings.Join(sortedKeys(tieredCacheDirs), "\n  "),
+							displayPath(cfg, dir), argoAddr),
+					})
+				}
 				continue
 			}
 
 			ownerAddr := argoTieredCachingType + "." + owner.rec.Name
+			ownerKey := owner.path + "\x00" + owner.rec.Name
+			if first, ok := claimed[ownerKey]; ok && a.rec.Moved {
+				out = append(out, &hcl.Diagnostic{
+					Severity: hcl.DiagWarning,
+					Summary:  fmt.Sprintf("Action required: second tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName),
+					Detail: fmt.Sprintf("cloudflare_argo.%s and cloudflare_argo.%s both set tiered_caching for "+
+						"zone_id = %s, which cloudflare_tiered_cache.%s also manages. The moved block from "+
+						"cloudflare_argo.%s now points at %s, and Terraform rejects two moved blocks with the "+
+						"same to, so %s was left as is. Remove it and replace its moved block with a removed "+
+						"block, or remove cloudflare_argo.%s from the v4 configuration and state first.",
+						first, a.rec.ArgoName, a.rec.ZoneID, owner.rec.Name, first, ownerAddr, argoAddr,
+						a.rec.ArgoName),
+				})
+				continue
+			}
 			af, of := load(a.path), load(owner.path)
 			if af == nil || of == nil {
 				continue
 			}
-			if !removeArgoTieredCaching(af, a.rec.Name, a.rec.Value, owner.rec.Value) {
+			if !removeArgoTieredCaching(af.migratedFile, a.rec.Name, a.rec.Value, owner.rec.Value) {
 				log.Debug("Generated tiered caching resource not found", "file", a.path, "name", a.rec.Name)
 				continue
 			}
@@ -147,14 +193,15 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 			if a.rec.Moved {
 				// The argo state now moves to the kept resource, which
 				// therefore needs no import.
-				retargetMoved(af, "cloudflare_argo."+a.rec.ArgoName, owner.rec.Name)
-				removeImportTo(of, ownerAddr)
+				retargetMoved(af.migratedFile, "cloudflare_argo."+a.rec.ArgoName, owner.rec.Name)
+				removeImportTo(of.migratedFile, ownerAddr)
 				of.dirty = true
+				claimed[ownerKey] = a.rec.ArgoName
 				how = fmt.Sprintf("The moved block from cloudflare_argo.%s now points at %s, and the import "+
 					"block for %s was removed, because its state comes from the move.",
 					a.rec.ArgoName, ownerAddr, ownerAddr)
 			} else {
-				removeImportTo(af, argoAddr)
+				removeImportTo(af.migratedFile, argoAddr)
 				dropped[a.rec.File+"\x00"+a.rec.ArgoName] = true
 				how = fmt.Sprintf("%s and its import block were removed. cloudflare_argo.%s still "+
 					"becomes cloudflare_argo_smart_routing.%s.", argoAddr, a.rec.ArgoName, a.rec.ArgoName)
@@ -185,7 +232,7 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 			continue
 		}
 		// RemoveBlock leaves the blank lines around a block behind.
-		content := extraBlankLines.ReplaceAll(hclwrite.Format(mf.file.Bytes()), []byte("\n\n"))
+		content := handlers.CollapseBlankLines(hclwrite.Format(mf.file.Bytes()), mf.blank)
 		if err := os.WriteFile(mf.path, content, 0o644); err != nil {
 			out = append(out, &hcl.Diagnostic{Severity: hcl.DiagError, Summary: "Failed to write " + mf.path, Detail: err.Error()})
 		}

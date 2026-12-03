@@ -16,6 +16,24 @@ type blankLineLimits struct {
 	maxRun  int
 }
 
+// BlankLineLimits is the blank-line layout of a file before blocks were
+// removed from it. It is exported for steps that remove blocks after the
+// pipeline has run.
+type BlankLineLimits = blankLineLimits
+
+// MeasureBlankLines records the blank-line layout of content. Call it before
+// removing blocks, and pass the result to CollapseBlankLines afterwards.
+func MeasureBlankLines(content []byte) BlankLineLimits {
+	return measureBlankLines(content)
+}
+
+// CollapseBlankLines removes the blank lines that removing blocks left behind,
+// shortening only runs longer than any measured by MeasureBlankLines, so blank
+// lines in heredocs are kept.
+func CollapseBlankLines(content []byte, l BlankLineLimits) []byte {
+	return collapseBlankLines(content, l)
+}
+
 func isBlank(line []byte) bool {
 	return len(bytes.TrimSpace(line)) == 0
 }
