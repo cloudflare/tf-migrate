@@ -7,6 +7,8 @@ resource "cloudflare_record" "cftftest_zone_xref" {
   name    = "cftftest-xref.${cloudflare_zone.minimal.zone}"
   type    = "TXT"
   content = cloudflare_zone.minimal.zone
+  # Re-adding a deleted zone restores its old records; adopt them instead of failing.
+  allow_overwrite = true
 }
 
 # Pattern: .zone reference in string interpolation
@@ -15,6 +17,8 @@ resource "cloudflare_record" "cftftest_zone_xref_interp" {
   name    = "cftftest-xref-interp.${cloudflare_zone.minimal.zone}"
   type    = "TXT"
   content = "zone=${cloudflare_zone.minimal.zone}"
+  # Re-adding a deleted zone restores its old records; adopt them instead of failing.
+  allow_overwrite = true
 }
 
 # Pattern: .zone reference in a local
