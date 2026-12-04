@@ -1107,6 +1107,11 @@ func processConfigFiles(log hclog.Logger, p *pipeline.Pipeline, cfg config) (map
 		if err != nil {
 			return nil, allDiagnostics, fmt.Errorf("failed to apply global postprocessing: %w", err)
 		}
+	}
+	// Before import blocks are moved out of modules, so each one it removes
+	// is still next to its resource. Also on a dry run, to drain the records.
+	allDiagnostics = dedupeTieredCaching(log, cfg, outputPaths, allDiagnostics)
+	if !cfg.dryRun && len(outputPaths) > 0 {
 		if cfg.recursive {
 			allDiagnostics = hoistModuleImports(log, cfg, outputPaths, allDiagnostics)
 		}

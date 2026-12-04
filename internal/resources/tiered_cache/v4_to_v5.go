@@ -12,7 +12,17 @@ import (
 )
 
 // V4ToV5Migrator handles the migration of cloudflare_tiered_cache from v4 to v5.
-type V4ToV5Migrator struct{}
+type V4ToV5Migrator struct {
+	// tieredCaching records each cloudflare_argo_tiered_caching this migrator
+	// generates. When a v4 cloudflare_argo in the same module also sets
+	// tiered_caching for the same zone, global postprocessing keeps this one.
+	tieredCaching transform.TieredCachingLog
+}
+
+// TakeTieredCachingRecords implements transform.TieredCachingRecorder.
+func (m *V4ToV5Migrator) TakeTieredCachingRecords() []transform.TieredCachingRecord {
+	return m.tieredCaching.Take()
+}
 
 // NewV4ToV5Migrator creates a new migrator for cloudflare_tiered_cache v4 to v5.
 func NewV4ToV5Migrator() transform.ResourceTransformer {
@@ -97,6 +107,7 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		)
 		blocks = append(blocks, argoBlock)
 		blocks = append(blocks, m.argoImportBlock(ctx, body, resourceName))
+		m.tieredCaching.Record(ctx, block, resourceName, `"on"`, "", false)
 	} else if value == "off" {
 		// cache_type="off" → value="off" for both resources
 		// Create tiered_cache resource with value="off"
@@ -125,6 +136,7 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		)
 		blocks = append(blocks, argoBlock)
 		blocks = append(blocks, m.argoImportBlock(ctx, body, resourceName))
+		m.tieredCaching.Record(ctx, block, resourceName, `"off"`, "", false)
 	} else if value == "generic" {
 		// cache_type="generic" → tiered_cache value="off", argo_tiered_caching value="on"
 		// Create tiered_cache resource with value="off"
@@ -153,6 +165,7 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		)
 		blocks = append(blocks, argoBlock)
 		blocks = append(blocks, m.argoImportBlock(ctx, body, resourceName))
+		m.tieredCaching.Record(ctx, block, resourceName, `"on"`, "", false)
 	} else {
 		// cache_type is an expression, so its value cannot be resolved without
 		// state and the resource cannot be split. Only cloudflare_tiered_cache
