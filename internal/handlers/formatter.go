@@ -27,8 +27,8 @@ func (h *FormatterHandler) Handle(ctx *transform.Context) (*transform.Context, e
 
 	bytes := ctx.CFGFile.Bytes()
 	formatted := hclwrite.Format(bytes)
-	if l, ok := ctx.Metadata[blankLineLimitsKey].(blankLineLimits); ok {
-		formatted = collapseBlankLines(formatted, l)
+	if l, ok := ctx.Metadata[blankLineLimitsKey].(BlankLineLimits); ok {
+		formatted = CollapseBlankLines(formatted, l)
 	}
 
 	ctx.Content = formatted
