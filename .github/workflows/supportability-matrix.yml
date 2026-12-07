@@ -57,7 +57,7 @@ name: Supportability Matrix
 # have Leaked Credential Check enabled on its zone, so let CI attempt them
 # for real rather than assuming they need the same exclusion as local testing.
 # address_map is excluded for the listed targets through 5.29.0 because they
-# predate the provider's state-upgrade and in-place update fix.
+# predate the provider's state-upgrade and in-place update fix (5.30.0 has it).
 
 concurrency:
   group: supportability-matrix
@@ -122,6 +122,8 @@ jobs:
             exclude: "byo_ip_prefix,ruleset,zero_trust_device_profiles,zero_trust_split_tunnel,zero_trust_device_managed_networks,zero_trust_local_fallback_domain,address_map"
           - version: "5.29.0"
             exclude: "byo_ip_prefix,address_map"
+          - version: "5.30.0"
+            exclude: "byo_ip_prefix"
     steps:
       - name: Checkout tf-migrate
         uses: actions/checkout@v4

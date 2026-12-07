@@ -14,7 +14,7 @@ with `cloudflare_address_map.example.ips`. The per-membership `can_delete` field
 has no v5 equivalent; the map-level field describes the map itself. When
 membership order matters, explicitly choose how to sort the list.
 
-Use a provider release that includes the [address map migration and update fix](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299).
+Use provider v5.30.0 or later, which includes the [address map migration and update fix](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299).
 **Do not use v5.29.0 as a migration target.** The converted configuration
 passes `terraform validate` on that version, but the provider cannot upgrade
 v4 state with populated IPs and forces replacement on collection changes.
