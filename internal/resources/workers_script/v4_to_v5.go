@@ -35,6 +35,16 @@ func (m *V4ToV5Migrator) Preprocess(content string) string {
 	return content
 }
 
+// GetAttributeRenames rewrites cross-file .name references to .script_name.
+// TransformConfig renames the attribute inside the block, but resources that
+// point at a script (cron triggers, routes, secrets) usually reference
+// cloudflare_workers_script.<name>.name, which v5 rejects.
+func (m *V4ToV5Migrator) GetAttributeRenames() []transform.AttributeRename {
+	return []transform.AttributeRename{
+		{ResourceType: "cloudflare_workers_script", OldAttribute: "name", NewAttribute: "script_name"},
+	}
+}
+
 // GetResourceRename implements the ResourceRenamer interface
 // Handles both cloudflare_worker_script (singular) and cloudflare_workers_script (plural)
 func (m *V4ToV5Migrator) GetResourceRename() ([]string, string) {

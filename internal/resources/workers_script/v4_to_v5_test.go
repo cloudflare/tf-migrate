@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/cloudflare/tf-migrate/internal/testhelpers"
+	"github.com/cloudflare/tf-migrate/internal/transform"
 )
 
 func TestWorkerScriptConfigTransform_BasicRename(t *testing.T) {
@@ -414,4 +415,15 @@ func TestWorkerScriptConfigTransform_Comprehensive(t *testing.T) {
 	}
 
 	testhelpers.RunConfigTransformTests(t, tests, migrator)
+}
+
+func TestAttributeRenames(t *testing.T) {
+	renamer, ok := NewV4ToV5Migrator().(transform.AttributeRenamer)
+	if !ok {
+		t.Fatal("migrator does not implement AttributeRenamer")
+	}
+	renames := renamer.GetAttributeRenames()
+	if len(renames) != 1 || renames[0] != (transform.AttributeRename{ResourceType: "cloudflare_workers_script", OldAttribute: "name", NewAttribute: "script_name"}) {
+		t.Fatalf("unexpected attribute renames: %+v", renames)
+	}
 }
