@@ -81,6 +81,12 @@ type AttributeRename struct {
 	ResourceType string // The resource/datasource type (e.g., "cloudflare_zones", "data.cloudflare_zones")
 	OldAttribute string // The old attribute name (e.g., "zones")
 	NewAttribute string // The new attribute name (e.g., "result")
+
+	// DropIndex marks a v4 block that v5 turned into a single nested
+	// attribute: references also lose the [0] (or .0) index after the
+	// attribute name, so saas_app[0].auth_type becomes saas_app.auth_type.
+	// OldAttribute and NewAttribute may be the same.
+	DropIndex bool
 }
 
 // AttributeRenamer is an optional interface that migrators can implement

@@ -1547,11 +1547,21 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 			continue
 		}
 		for i, rename := range renames {
-			if f.Type == rename.ResourceType && f.Attribute == rename.OldAttribute {
-				edits = append(edits, edit{f.NameRange.Start.Byte, f.NameRange.End.Byte, rename.NewAttribute})
-				used[i] = true
-				break
+			if f.Type != rename.ResourceType || f.Attribute != rename.OldAttribute {
+				continue
 			}
+			end := f.NameRange.End.Byte
+			if rename.DropIndex {
+				if m := firstIndexPattern.FindStringIndex(content[end:]); m != nil {
+					end += m[1]
+				}
+			}
+			if rename.OldAttribute == rename.NewAttribute && end == f.NameRange.End.Byte {
+				break // nothing to change
+			}
+			edits = append(edits, edit{f.NameRange.Start.Byte, end, rename.NewAttribute})
+			used[i] = true
+			break
 		}
 	}
 	// found is sorted by position; apply from the end so offsets stay valid.
@@ -1566,6 +1576,9 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 	}
 	return content, applied
 }
+
+// firstIndexPattern matches a [0] or .0 index right after an attribute name.
+var firstIndexPattern = regexp.MustCompile(`^(\[\s*0\s*\]|\.0\b)`)
 
 func inRanges(ranges [][2]int, pos int) bool {
 	for _, r := range ranges {
