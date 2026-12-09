@@ -49,3 +49,16 @@ resource "cloudflare_authenticated_origin_pulls" "multi_aop" {
   hostname                               = each.value
   enabled                                = true
 }
+
+# References: per-hostname resources keep their type, zone-wide ones become _settings
+output "cftftest_zone_wide_aop_id" {
+  value = cloudflare_authenticated_origin_pulls.zone_wide.id
+}
+
+output "cftftest_hostname_aop_id" {
+  value = cloudflare_authenticated_origin_pulls.hostname_aop.id
+}
+
+output "cftftest_multi_aop_ids" {
+  value = [for k, v in cloudflare_authenticated_origin_pulls.multi_aop : v.id]
+}

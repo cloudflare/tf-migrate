@@ -1,6 +1,10 @@
 package authenticated_origin_pulls
 
 import (
+	"path/filepath"
+	"sort"
+	"sync"
+
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal"
@@ -21,10 +25,23 @@ import (
 // Migration routing:
 // - Resources WITHOUT hostname → cloudflare_authenticated_origin_pulls_settings
 // - Resources WITH hostname → cloudflare_authenticated_origin_pulls (restructured to nested config)
-type V4ToV5Migrator struct{}
+type V4ToV5Migrator struct {
+	mu sync.Mutex
+	// perHostname records every resource with a hostname, keyed by directory
+	// and name, with the file that declares it. Those keep their v4 type, so
+	// references to them must not get the type-wide _settings rename.
+	perHostname map[perHostnameKey]string
+}
+
+type perHostnameKey struct {
+	dir  string
+	name string
+}
+
+const aopType = "cloudflare_authenticated_origin_pulls"
 
 func NewV4ToV5Migrator() transform.ResourceTransformer {
-	migrator := &V4ToV5Migrator{}
+	migrator := &V4ToV5Migrator{perHostname: make(map[perHostnameKey]string)}
 	internal.RegisterMigrator("cloudflare_authenticated_origin_pulls", "v4", "v5", migrator)
 	return migrator
 }
@@ -47,6 +64,32 @@ func (m *V4ToV5Migrator) CanHandle(resourceType string) bool {
 // No preprocessing needed for authenticated_origin_pulls migration.
 func (m *V4ToV5Migrator) Preprocess(content string) string {
 	return content
+}
+
+// GetInstanceRenames implements transform.InstanceRenamer. Each per-hostname
+// resource keeps its type, so it's reported as a rename to the same type:
+// global postprocessing then leaves its references out of the type-wide
+// rename to cloudflare_authenticated_origin_pulls_settings.
+func (m *V4ToV5Migrator) GetInstanceRenames() []transform.InstanceRename {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	renames := make([]transform.InstanceRename, 0, len(m.perHostname))
+	for k, file := range m.perHostname {
+		renames = append(renames, transform.InstanceRename{
+			OldType: aopType,
+			NewType: aopType,
+			Name:    k.name,
+			Dir:     k.dir,
+			File:    file,
+		})
+	}
+	sort.Slice(renames, func(a, b int) bool {
+		if renames[a].Dir != renames[b].Dir {
+			return renames[a].Dir < renames[b].Dir
+		}
+		return renames[a].Name < renames[b].Name
+	})
+	return renames
 }
 
 // GetResourceRename implements the ResourceRenamer interface.
@@ -72,6 +115,13 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 	if hasHostname {
 		// Per-Hostname AOP: Keep as cloudflare_authenticated_origin_pulls
 		// Restructure from flat to nested config
+		dir := ""
+		if ctx.FilePath != "" {
+			dir = filepath.Clean(filepath.Dir(ctx.FilePath))
+		}
+		m.mu.Lock()
+		m.perHostname[perHostnameKey{dir: dir, name: resourceName}] = ctx.FilePath
+		m.mu.Unlock()
 
 		// Get attribute values before transformation
 		hostname := body.GetAttribute("hostname")
