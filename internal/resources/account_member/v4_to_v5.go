@@ -28,6 +28,17 @@ func (m *V4ToV5Migrator) Preprocess(content string) string {
 	return content
 }
 
+// GetAttributeRenames rewrites references to the renamed attributes in other
+// resources, outputs, and locals. TransformConfig renames them inside the
+// block, but a reference like cloudflare_account_member.x.email_address, or
+// one through an index or splat, would otherwise fail v5 validation.
+func (m *V4ToV5Migrator) GetAttributeRenames() []transform.AttributeRename {
+	return []transform.AttributeRename{
+		{ResourceType: "cloudflare_account_member", OldAttribute: "email_address", NewAttribute: "email"},
+		{ResourceType: "cloudflare_account_member", OldAttribute: "role_ids", NewAttribute: "roles"},
+	}
+}
+
 // GetResourceRename implements the ResourceRenamer interface
 // This resource does not rename, so we return the same name for both old and new
 func (m *V4ToV5Migrator) GetResourceRename() ([]string, string) {

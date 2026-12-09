@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/cloudflare/tf-migrate/internal/testhelpers"
+	"github.com/cloudflare/tf-migrate/internal/transform"
 )
 
 func TestV4ToV5Migration(t *testing.T) {
@@ -88,4 +89,24 @@ resource "cloudflare_account_member" "pending_member" {
 		testhelpers.RunConfigTransformTests(t, tests, migrator)
 	})
 
+}
+
+func TestAttributeRenames(t *testing.T) {
+	renamer, ok := NewV4ToV5Migrator().(transform.AttributeRenamer)
+	if !ok {
+		t.Fatal("migrator does not implement AttributeRenamer")
+	}
+	want := []transform.AttributeRename{
+		{ResourceType: "cloudflare_account_member", OldAttribute: "email_address", NewAttribute: "email"},
+		{ResourceType: "cloudflare_account_member", OldAttribute: "role_ids", NewAttribute: "roles"},
+	}
+	got := renamer.GetAttributeRenames()
+	if len(got) != len(want) {
+		t.Fatalf("unexpected attribute renames: %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("rename %d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
 }
