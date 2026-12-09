@@ -24,6 +24,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/bot_management"
 	"github.com/cloudflare/tf-migrate/internal/resources/byo_ip_prefix"
 	"github.com/cloudflare/tf-migrate/internal/resources/certificate_pack"
+	"github.com/cloudflare/tf-migrate/internal/resources/cloud_connector_rules"
 	"github.com/cloudflare/tf-migrate/internal/resources/custom_hostname"
 	"github.com/cloudflare/tf-migrate/internal/resources/custom_hostname_fallback_origin"
 	"github.com/cloudflare/tf-migrate/internal/resources/custom_pages"
@@ -131,6 +132,7 @@ func RegisterAllMigrations() {
 	certificate_pack.NewV4ToV5Migrator()
 	custom_ssl.NewV4ToV5Migrator()
 	d1_database.NewV4ToV5Migrator()
+	cloud_connector_rules.NewV4ToV5Migrator()
 	custom_hostname.NewV4ToV5Migrator()
 	custom_hostname_fallback_origin.NewV4ToV5Migrator()
 	custom_pages.NewV4ToV5Migrator()
