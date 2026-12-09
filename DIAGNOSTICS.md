@@ -42,6 +42,18 @@ strings directly. Review any membership consumer that uses `can_delete`;
 v5 membership objects contain only `identifier` and `kind`. Consumers that
 only count entries or use the unchanged membership fields can stay as they are.
 
+## Action required: use provider v5.22.0 or later
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_access_short_lived_certificate`
+
+Cloudflare provider versions before v5.22.0 can't upgrade this resource's v4
+state. The plan then treats the `app_id` rename as a change that forces
+replacement, which issues a new CA public key and breaks SSH for every host
+that trusts the old one. Target v5.22.0 or later, and check that the plan
+shows no replacement for this resource before you apply.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning

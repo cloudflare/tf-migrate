@@ -21,17 +21,17 @@ Every target version below has been live-tested end-to-end against real Cloudfla
 
 | Source Version | Target Version | Known issues | Recommendation |
 |----------------|-----------------|:---:|---|
-| v4.52.5 – v4.52.7 | v5.19.1 | 3 resources | |
-| v4.52.5 – v4.52.7 | v5.20.0 | 5 resources | |
-| v4.52.5 – v4.52.7 | v5.21.1 | 5 resources | |
+| v4.52.5 – v4.52.7 | v5.19.1 | 4 resources | |
+| v4.52.5 – v4.52.7 | v5.20.0 | 6 resources | |
+| v4.52.5 – v4.52.7 | v5.21.1 | 6 resources | |
 | v4.52.5 – v4.52.7 | v5.22.0 | 2 resources | |
 | v4.52.5 – v4.52.7 | v5.23.0 | 5 resources | |
 | v4.52.5 – v4.52.7 | v5.24.0 – v5.28.1 | — | Not yet validated by this project's test suite |
 | v4.52.5 – v4.52.7 | v5.29.0 | 1 resource | Fewest known issues before v5.30.0 |
 | v4.52.5 – v4.52.7 | v5.30.0 | **0 resources** | ✓ **Recommended** — no known issues |
-| v4.52.8 – v4.52.9 (current latest) | v5.19.1 | 4 resources | |
-| v4.52.8 – v4.52.9 (current latest) | v5.20.0 | 6 resources | |
-| v4.52.8 – v4.52.9 (current latest) | v5.21.1 | 6 resources | |
+| v4.52.8 – v4.52.9 (current latest) | v5.19.1 | 5 resources | |
+| v4.52.8 – v4.52.9 (current latest) | v5.20.0 | 7 resources | |
+| v4.52.8 – v4.52.9 (current latest) | v5.21.1 | 7 resources | |
 | v4.52.8 – v4.52.9 (current latest) | v5.22.0 | 3 resources | |
 | v4.52.8 – v4.52.9 (current latest) | v5.23.0 | 6 resources | |
 | v4.52.8 – v4.52.9 (current latest) | v5.24.0 – v5.28.1 | — | Not yet validated by this project's test suite |
@@ -48,10 +48,10 @@ The [Resource Support by Provider Version](#resource-support-by-provider-version
 
 | Target Version | Known issues | Which resources, and why |
 |---|:---:|---|
-| v5.19.1 | 3 | `cloudflare_api_token` (policies can swap on apply — fixed v5.22.0); `cloudflare_d1_database` (no v4→v5 state upgrader exists yet — fixed v5.23.0, tf-migrate works around it from v5.22.0); `cloudflare_address_map` (v4 state with IPs can't be upgraded — fixed v5.30.0, footnote 7) |
-| v5.20.0 | 5 | adds `cloudflare_load_balancer` + `cloudflare_load_balancer_pool` (`flatten_cname` struct mismatch — fixed v5.22.0) |
-| v5.21.1 | 5 | same issues as v5.20.0 |
-| v5.22.0 | **2** | `cloudflare_d1_database` and `cloudflare_address_map` — `api_token` and the two `load_balancer*` resources are fixed by this version |
+| v5.19.1 | 4 | `cloudflare_api_token` (policies can swap on apply — fixed v5.22.0); `cloudflare_d1_database` (no v4→v5 state upgrader exists yet — fixed v5.23.0, tf-migrate works around it from v5.22.0); `cloudflare_address_map` (v4 state with IPs can't be upgraded — fixed v5.30.0, footnote 7); `cloudflare_zero_trust_access_short_lived_certificate` (state can't be upgraded and the certificate is replaced — fixed v5.22.0) |
+| v5.20.0 | 6 | adds `cloudflare_load_balancer` + `cloudflare_load_balancer_pool` (`flatten_cname` struct mismatch — fixed v5.22.0) |
+| v5.21.1 | 6 | same issues as v5.20.0 |
+| v5.22.0 | **2** | `cloudflare_d1_database` and `cloudflare_address_map` — `api_token`, the two `load_balancer*` resources, and `zero_trust_access_short_lived_certificate` are fixed by this version |
 | v5.23.0 | 5 | `d1_database` is fixed, but 4 Zero Trust resources regress instead: `zero_trust_device_managed_networks`, `zero_trust_device_profiles`, `zero_trust_local_fallback_domain`, `zero_trust_split_tunnel` (not yet root-caused upstream); `address_map` still fails |
 | v5.29.0 | 1 | all four Zero Trust resources from v5.23.0 pass again; only `cloudflare_address_map` remains |
 | v5.30.0 | **0** | `cloudflare_address_map` migrates and updates in place |
@@ -157,6 +157,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | | `cloudflare_zero_trust_access_mtls_hostname_settings` | `cloudflare_zero_trust_access_mtls_hostname_settings` | resource |
 | | `cloudflare_access_policy` | `cloudflare_zero_trust_access_policy` | resource ⚠ |
 | | `cloudflare_access_service_token` / `cloudflare_zero_trust_access_service_token` | `cloudflare_zero_trust_access_service_token` | resource |
+| | `cloudflare_access_ca_certificate` / `cloudflare_zero_trust_access_short_lived_certificate` | `cloudflare_zero_trust_access_short_lived_certificate` | resource |
 | | `cloudflare_access_organization` / `cloudflare_zero_trust_access_organization` | `cloudflare_zero_trust_organization` | resource |
 | | `cloudflare_device_managed_networks` / `cloudflare_zero_trust_device_managed_networks` | `cloudflare_zero_trust_device_managed_networks` | resource |
 | | `cloudflare_device_posture_integration` / `cloudflare_zero_trust_device_posture_integration` | `cloudflare_zero_trust_device_posture_integration` | resource |
