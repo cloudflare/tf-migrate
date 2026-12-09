@@ -95,6 +95,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_tunnel_cloudflared_route"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_tunnel_cloudflared_virtual_network"
 	"github.com/cloudflare/tf-migrate/internal/resources/zone"
+	"github.com/cloudflare/tf-migrate/internal/resources/zone_cache_reserve"
 	"github.com/cloudflare/tf-migrate/internal/resources/zone_dnssec"
 	"github.com/cloudflare/tf-migrate/internal/resources/zone_setting"
 )
@@ -145,6 +146,7 @@ func RegisterAllMigrations() {
 	list.NewV4ToV5Migrator()
 	list_item.NewV4ToV5Migrator()
 	zone.NewV4ToV5Migrator()
+	zone_cache_reserve.NewV4ToV5Migrator()
 	zone_dnssec.NewV4ToV5Migrator()
 	zone_setting.NewV4ToV5Migrator()
 	logpull_retention.NewV4ToV5Migrator()

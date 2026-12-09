@@ -54,6 +54,17 @@ replacement, which issues a new CA public key and breaks SSH for every host
 that trusts the old one. Target v5.22.0 or later, and check that the plan
 shows no replacement for this resource before you apply.
 
+## Unknown attribute reference: cloudflare_zone_cache_reserve
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zone_cache_reserve`
+
+v5 replaces the `enabled` bool with `value`, a string set to `"on"` or `"off"`.
+tf-migrate converts `enabled` inside the resource, but references to `.enabled`
+in other expressions still expect a bool. Replace each one with
+`(<resource>.value == "on")`. Each warning names the reference and file.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning
