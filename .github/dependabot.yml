@@ -1,0 +1,36 @@
+version: 2
+
+# The terraform ecosystem is left out on purpose. The e2e fixtures pin the v4
+# provider (e2e/tf/v4/*/versions.tf, "~> 4.52.7") so every supportability
+# matrix leg starts from the same v4 state; Dependabot must not bump them.
+#
+# Dependabot does not bump the go directive in go.mod, and GitHub advisories
+# miss some Go vulnerabilities. The govulncheck job in ci.yml covers both.
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 3
+    groups:
+      go-minor-patch:
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci(deps)"
