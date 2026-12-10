@@ -577,3 +577,8 @@ resource "cloudflare_workers_script" "dynamic_kv" {
     }
   }
 }
+
+# Cross-file reference to the v4 name attribute, renamed to script_name in v5
+output "cftftest_plain_text_script" {
+  value = cloudflare_workers_script.plain_text.name
+}
