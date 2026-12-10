@@ -98,6 +98,8 @@ module "each" {
 
 	// argo and tiered_cache write the zone_id expression as the import id, so
 	// the module argument replaces it and no <zone_id> placeholder is left.
+	// Both manage tiered caching for the same zone, so only the
+	// cloudflare_tiered_cache one is kept (see TestDedupeTieredCaching).
 	t.Run("tiered caching import id", func(t *testing.T) {
 		dir := writeTree(t, map[string]string{
 			"main.tf": "module \"m\" {\n  source  = \"./mod\"\n  zone_id = \"z-1\"\n}\n",
@@ -117,8 +119,8 @@ resource "cloudflare_tiered_cache" "t" {
 		})
 		runSymlinkMigration(t, config{configDir: dir, outputDir: dir})
 		got := readFile(t, filepath.Join(dir, "main.tf"))
-		assert.Equal(t, 2, importCount(got), got)
-		assert.Contains(t, got, "to = module.m.cloudflare_argo_tiered_caching.a_tiered\n  id = \"z-1\"")
+		assert.Equal(t, 1, importCount(got), got)
+		assert.NotContains(t, got, "a_tiered")
 		assert.Contains(t, got, "to = module.m.cloudflare_argo_tiered_caching.t\n  id = \"z-1\"")
 		assert.NotContains(t, got, "<zone_id>")
 		assert.Equal(t, 0, importCount(readFile(t, filepath.Join(dir, "mod", "main.tf"))))

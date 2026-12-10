@@ -16,7 +16,23 @@ import (
 // The v4 cloudflare_argo resource is split into two separate resources in v5:
 // - cloudflare_argo_smart_routing
 // - cloudflare_argo_tiered_caching
-type V4ToV5Migrator struct{}
+type V4ToV5Migrator struct {
+	// tieredCaching records each cloudflare_argo_tiered_caching this migrator
+	// generates, so global postprocessing can drop it when a v4
+	// cloudflare_tiered_cache in the same module manages the same zone.
+	tieredCaching transform.TieredCachingLog
+}
+
+// ImportTieredCachingSummary is the summary of the warning for the
+// cloudflare_argo_tiered_caching import block generated from a cloudflare_argo
+// that sets both smart_routing and tiered_caching. The %s is the
+// cloudflare_argo name.
+const ImportTieredCachingSummary = "Action required: import tiered caching resource for cloudflare_argo.%s"
+
+// TakeTieredCachingRecords implements transform.TieredCachingRecorder.
+func (m *V4ToV5Migrator) TakeTieredCachingRecords() []transform.TieredCachingRecord {
+	return m.tieredCaching.Take()
+}
 
 func NewV4ToV5Migrator() transform.ResourceTransformer {
 	migrator := &V4ToV5Migrator{}
@@ -81,10 +97,14 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 			importBlock = tfhcl.CreateImportBlock("cloudflare_argo_tiered_caching", tieredName, zoneID)
 		}
 		newBlocks = append(newBlocks, importBlock)
+		m.tieredCaching.Record(ctx, block, tieredName, transform.AttributeText(body, "tiered_caching"), resourceName, false)
 
 		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
 			Severity: hcl.DiagWarning,
-			Summary:  fmt.Sprintf("Action required: import tiered caching resource for cloudflare_argo.%s", resourceName),
+			Summary:  fmt.Sprintf(ImportTieredCachingSummary, resourceName),
+			// Subject lets global postprocessing drop this warning when it
+			// removes the generated resource as a duplicate.
+			Subject: &hcl.Range{Filename: ctx.FilePath},
 			Detail: fmt.Sprintf(`The cloudflare_argo resource has been split into two separate resources in v5:
   - cloudflare_argo_smart_routing.%s (migrated via moved block — no action needed)
   - cloudflare_argo_tiered_caching.%s (NEW — import block generated)
@@ -105,6 +125,7 @@ Before running terraform apply, verify the import block in that file:
 	} else {
 		// Only tiered_caching
 		newBlocks = append(newBlocks, m.createTieredCachingBlock(block, resourceName, true)...)
+		m.tieredCaching.Record(ctx, block, resourceName, transform.AttributeText(body, "tiered_caching"), resourceName, true)
 	}
 
 	return &transform.TransformResult{

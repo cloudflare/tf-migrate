@@ -183,3 +183,69 @@ moved {
 
 ---
 
+
+### Example 6: Alongside `cloudflare_tiered_cache`
+
+In v4, `tiered_caching` on `cloudflare_argo` was deprecated in favour of
+`cloudflare_tiered_cache`, and both wrote the same zone setting
+(`/zones/{zone_id}/argo/tiered_caching`). Each is migrated to a
+`cloudflare_argo_tiered_caching`, so a module with both would manage one
+setting twice. tf-migrate keeps only the one derived from
+`cloudflare_tiered_cache`.
+
+**v4 Configuration:**
+```hcl
+resource "cloudflare_argo" "this" {
+  zone_id        = var.zone_id
+  smart_routing  = "on"
+  tiered_caching = "on"
+}
+
+resource "cloudflare_tiered_cache" "this" {
+  zone_id    = var.zone_id
+  cache_type = "smart"
+}
+```
+
+**v5 Configuration (After Migration):**
+```hcl
+resource "cloudflare_argo_smart_routing" "this" {
+  zone_id = var.zone_id
+  value   = "on"
+}
+
+moved {
+  from = cloudflare_argo.this
+  to   = cloudflare_argo_smart_routing.this
+}
+
+resource "cloudflare_tiered_cache" "this" {
+  zone_id = var.zone_id
+  value   = "on"
+}
+
+resource "cloudflare_argo_tiered_caching" "this" {
+  zone_id = var.zone_id
+  value   = "on"
+}
+
+import {
+  to = cloudflare_argo_tiered_caching.this
+  id = var.zone_id
+}
+```
+
+**What Changed:**
+- No `cloudflare_argo_tiered_caching.this_tiered` or import block for it
+- With only `tiered_caching` set, the `moved` block from `cloudflare_argo` points at
+  the kept `cloudflare_argo_tiered_caching`, and its import block is removed
+- If `tiered_caching` disagrees with `cache_type` (`"off"` vs `"generic"`/`"smart"`,
+  or `"on"` vs `"off"`), the `cloudflare_tiered_cache` value is kept and an
+  `Action required` warning is printed
+- The two are treated as the same zone only in the same directory, with the same
+  `zone_id` expression and the same `count`/`for_each`. Otherwise both are kept.
+  If the run migrated a `cloudflare_tiered_cache` that could not be matched,
+  tf-migrate warns that the zone may have a second tiered caching resource
+- Only one `moved` block can point at the kept resource. If two `cloudflare_argo`
+  with only `tiered_caching` match it, the second is left as is, with an
+  `Action required` warning

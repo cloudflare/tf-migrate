@@ -46,7 +46,7 @@ func TestCollapseBlankLines(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := collapseBlankLines([]byte(tt.output), measureBlankLines([]byte(tt.original)))
+			got := CollapseBlankLines([]byte(tt.output), MeasureBlankLines([]byte(tt.original)))
 			assert.Equal(t, tt.expected, string(got))
 		})
 	}

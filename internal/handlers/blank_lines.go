@@ -8,10 +8,10 @@ import (
 // stores the original file's blank-line layout when it removes blocks.
 const blankLineLimitsKey = "blank_line_limits"
 
-// blankLineLimits records the blank-line layout of the file before any block
+// BlankLineLimits records the blank-line layout of the file before any block
 // was removed: how many blank lines it started with, and its longest run of
 // blank lines anywhere else.
-type blankLineLimits struct {
+type BlankLineLimits struct {
 	leading int
 	maxRun  int
 }
@@ -20,9 +20,11 @@ func isBlank(line []byte) bool {
 	return len(bytes.TrimSpace(line)) == 0
 }
 
-func measureBlankLines(content []byte) blankLineLimits {
+// MeasureBlankLines records the blank-line layout of content. Call it before
+// removing blocks, and pass the result to CollapseBlankLines afterwards.
+func MeasureBlankLines(content []byte) BlankLineLimits {
 	lines := bytes.Split(content, []byte("\n"))
-	var l blankLineLimits
+	var l BlankLineLimits
 	i := 0
 	for i < len(lines) && isBlank(lines[i]) {
 		i++
@@ -42,14 +44,14 @@ func measureBlankLines(content []byte) blankLineLimits {
 	return l
 }
 
-// collapseBlankLines removes the blank lines that removing blocks leaves
+// CollapseBlankLines removes the blank lines that removing blocks leaves
 // behind. hclwrite's RemoveBlock keeps the newline that separated each removed
 // block, so a file whose blocks are all replaced gains one blank line per
 // block at the spot where they used to be (134 for a file of 133 records).
 //
 // Only runs longer than anything in the original file are shortened, so blank
 // lines the user wrote (including inside heredocs) are left alone.
-func collapseBlankLines(content []byte, l blankLineLimits) []byte {
+func CollapseBlankLines(content []byte, l BlankLineLimits) []byte {
 	maxRun := l.maxRun
 	if maxRun < 1 {
 		maxRun = 1
