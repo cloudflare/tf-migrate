@@ -219,3 +219,28 @@ resource "cloudflare_account_member" "analytics_only" {
   role_ids      = [local.analytics_role_id]
   status        = "accepted"
 }
+
+# References to renamed attributes from outside the resource, including
+# indexed and splat forms on a counted resource.
+resource "cloudflare_account_member" "cftftest_counted" {
+  count         = 2
+  account_id    = var.cloudflare_account_id
+  email_address = "cftftest-counted-${count.index}@cfapi.net"
+  role_ids      = [local.admin_role_id]
+}
+
+output "cftftest_member_email" {
+  value = cloudflare_account_member.example_accepted.email_address
+}
+
+output "cftftest_member_roles" {
+  value = cloudflare_account_member.example_accepted.role_ids
+}
+
+output "cftftest_first_counted_email" {
+  value = cloudflare_account_member.cftftest_counted[0].email_address
+}
+
+output "cftftest_counted_emails" {
+  value = cloudflare_account_member.cftftest_counted[*].email_address
+}
