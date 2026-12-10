@@ -11,6 +11,19 @@ locals {
   hostnames = { "api" = "api.example.com", "web" = "web.example.com" }
 }
 
+# References: per-hostname resources keep their type, zone-wide ones become _settings
+output "cftftest_zone_wide_aop_id" {
+  value = cloudflare_authenticated_origin_pulls_settings.zone_wide.id
+}
+
+output "cftftest_hostname_aop_id" {
+  value = cloudflare_authenticated_origin_pulls.hostname_aop.id
+}
+
+output "cftftest_multi_aop_ids" {
+  value = [for k, v in cloudflare_authenticated_origin_pulls.multi_aop : v.id]
+}
+
 # Basic zone-wide AOP
 resource "cloudflare_authenticated_origin_pulls_settings" "zone_wide" {
   zone_id = var.cloudflare_zone_id

@@ -1317,7 +1317,8 @@ func applyGlobalPostprocessing(log hclog.Logger, cfg config, outputPaths []strin
 
 		// Apply all resource type renames, but skip content within moved blocks
 		for oldType, newType := range renames {
-			newContent := replaceResourceTypeRefsSkippingMovedBlocks(contentStr, oldType, newType, removedRefsByType[oldType])
+			excluded := withInstanceRenameNames(removedRefsByType[oldType], instanceRenames, oldType, inputDirForOutput(cfg, outputPath))
+			newContent := replaceResourceTypeRefsSkippingMovedBlocks(contentStr, oldType, newType, excluded)
 			if newContent != contentStr {
 				modified = true
 				contentStr = newContent
@@ -1747,6 +1748,30 @@ func expandInstanceRenamesToAliases(renames []transform.InstanceRename, aliases 
 
 // inputDirForOutput returns the directory of the input file that outputPath was
 // written from, so it can be compared with InstanceRename.Dir.
+// withInstanceRenameNames adds to excluded the names of oldType resources
+// that have an instance rename in dir. An instance rename decides that
+// resource's v5 type, so the type-wide rename must leave its references
+// alone, including when the instance keeps its v4 type.
+func withInstanceRenameNames(excluded map[string]struct{}, renames []transform.InstanceRename, oldType, dir string) map[string]struct{} {
+	var out map[string]struct{}
+	for _, r := range renames {
+		if r.OldType != oldType || (r.Dir != "" && !sameDir(r.Dir, dir)) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]struct{}, len(excluded)+1)
+			for name := range excluded {
+				out[name] = struct{}{}
+			}
+		}
+		out[r.Name] = struct{}{}
+	}
+	if out == nil {
+		return excluded
+	}
+	return out
+}
+
 func inputDirForOutput(cfg config, outputPath string) string {
 	if cfg.recursive {
 		if rel, err := filepath.Rel(cfg.outputDir, filepath.Dir(outputPath)); err == nil {
