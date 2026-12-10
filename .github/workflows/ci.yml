@@ -57,25 +57,6 @@ jobs:
       - name: Lint testdata naming conventions
         run: make lint-testdata
 
-  govulncheck:
-    name: Vulnerability Check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: ./go.mod
-
-      # Fails on vulnerabilities that tf-migrate's code reaches, including the
-      # Go standard library, which Dependabot does not update.
-      - name: Run govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
-
   integration-tests:
     name: Integration Tests
     runs-on: large-runner

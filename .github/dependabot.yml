@@ -5,7 +5,7 @@ version: 2
 # matrix leg starts from the same v4 state; Dependabot must not bump them.
 #
 # Dependabot does not bump the go directive in go.mod, and GitHub advisories
-# miss some Go vulnerabilities. The govulncheck job in ci.yml covers both.
+# miss some Go vulnerabilities. The govulncheck workflow covers both.
 
 updates:
   - package-ecosystem: gomod
