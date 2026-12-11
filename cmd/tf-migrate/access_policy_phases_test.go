@@ -216,8 +216,10 @@ func TestAccessPolicyPhasedSteps(t *testing.T) {
 	assert.Contains(t, m, `id = "${var.account_id}/${terraform_data.tf_migrate_access_policies.output.deny.id}"`)
 	assert.NotContains(t, m, "from = cloudflare_access_policy.allow")
 	assert.NotContains(t, m, "\n  application_id", "application_id is dropped from imported policies")
-	// zone policy: account-level in v5, account read from the record
-	assert.Contains(t, m, "account_id = terraform_data.tf_migrate_access_policies.output.by_zone.account_id")
+	// zone policy: account-level in v5, account read from a v5 zone data
+	// source (not the record, so the record can go after the imports)
+	assert.Contains(t, m, "account_id = data.cloudflare_zone.tf_migrate_access_policies_by_zone.account.id")
+	assert.Contains(t, m, "data \"cloudflare_zone\" \"tf_migrate_access_policies_by_zone\" {\n  zone_id = var.zone_id\n}")
 	assert.Contains(t, m, `id = "${terraform_data.tf_migrate_access_policies.output.by_zone.account_id}/${terraform_data.tf_migrate_access_policies.output.by_zone.id}"`)
 	assert.Contains(t, m, "id         = cloudflare_zero_trust_access_policy.by_zone.id", "single policies only: static list")
 	// for_each policy: one import over the record, instances listed on the app
@@ -476,12 +478,14 @@ func TestMakeAccessPoliciesReusableCommand(t *testing.T) {
  "c": {"id": "p3", "application_id": "app2", "account_id": "A"}}`
 	const idsWithoutApp2 = `{"a": {"id": "p1", "application_id": "app1", "account_id": "A"},
  "b": {"id": "p2", "application_id": "app1", "account_id": "A"}}`
+	stdin := "y\n" // answer to the convert prompt
 	run := func(ids string, args ...string) (string, error) {
 		t.Helper()
 		f := filepath.Join(t.TempDir(), "ids.json")
 		require.NoError(t, os.WriteFile(f, []byte(ids), 0600))
 		cmd := newMakeAccessPoliciesReusableCommand(&config{configDir: dir})
 		var buf strings.Builder
+		cmd.SetIn(strings.NewReader(stdin))
 		cmd.SetOut(&buf)
 		cmd.SetErr(&buf)
 		cmd.SetArgs(append([]string{"--ids", f, "--api-url", srv.URL}, args...))
@@ -553,6 +557,23 @@ func TestMakeAccessPoliciesReusableCommand(t *testing.T) {
 	_, err = run(idsWithoutApp2, "--check", "--skip-app", "app1")
 	assert.ErrorContains(t, err, "can only be skipped with --check, before step 2")
 
+	// Convert asks first (one-way); no converts and no file change without a yes.
+	before, err := os.ReadFile(filepath.Join(dir, accesspolicyphase.CheckFile))
+	require.NoError(t, err)
+	stdin = "n\n"
+	out, err = run(idsWithoutApp2)
+	assert.ErrorContains(t, err, "not confirmed: nothing was converted")
+	assert.Contains(t, out, "This can't be undone")
+	assert.Equal(t, 0, api.puts)
+	after, err := os.ReadFile(filepath.Join(dir, accesspolicyphase.CheckFile))
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
+	stdin = ""
+	_, err = run(idsWithoutApp2)
+	assert.ErrorContains(t, err, "not confirmed", "no answer (non-interactive) is a no")
+	assert.Equal(t, 0, api.puts)
+	stdin = "y\n"
+
 	// Convert: the complete application, and the marks for step 4.
 	out, err = run(idsWithoutApp2)
 	require.NoError(t, err, out)
@@ -604,7 +625,8 @@ func TestMakeAccessPoliciesReusableCommand(t *testing.T) {
 		}
 		api.ServeHTTP(w, r)
 	})
-	out, err = run(idsWithoutApp2)
+	stdin = "" // --yes converts without asking
+	out, err = run(idsWithoutApp2, "--yes")
 	assert.ErrorContains(t, err, "1 of 2 policies failed")
 	assert.Contains(t, out, "HTTP 403")
 	assert.Equal(t, map[string]string{"a": "p1"}, check().Converted)

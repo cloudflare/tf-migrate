@@ -45,6 +45,14 @@ func newImportBlock(p accesspolicyphase.Policy, to string) *hclwrite.Block {
 	return b
 }
 
+// newZoneDataBlock returns the v5 data "cloudflare_zone" a zone policy reads
+// its account_id from (accesspolicyphase.Policy.ZoneAccountRef).
+func newZoneDataBlock(p accesspolicyphase.Policy) *hclwrite.Block {
+	b := hclwrite.NewBlock("data", []string{"cloudflare_zone", p.ZoneDataName()})
+	b.Body().SetAttributeRaw("zone_id", tokensOf(p.ZoneID))
+	return b
+}
+
 func tokensOf(expr string) hclwrite.Tokens {
 	f, diags := hclwrite.ParseConfig([]byte("x = "+expr+"\n"), "", hcl.InitialPos)
 	if diags.HasErrors() {

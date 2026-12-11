@@ -66,7 +66,7 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 	// Step 4 of the phased migration (see internal/accesspolicyphase): the
 	// policy is out of state and reusable, so restore it as a v5 policy and
 	// import it by the recorded ID.
-	var importBlock *hclwrite.Block
+	var importBlock, zoneDataBlock *hclwrite.Block
 	imported := false
 	if IsApplicationScopedPolicy(block) {
 		dir := filepath.Dir(ctx.FilePath)
@@ -78,8 +78,11 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 				importBlock = newImportBlock(p, "cloudflare_zero_trust_access_policy."+resourceName)
 			}
 			if p.ZoneID != "" {
-				// v5 is account-level; the record holds the zone's account.
-				body.SetAttributeRaw("account_id", tokensOf(p.AccountID))
+				// v5 is account-level. The zone's account comes from a v5
+				// data source, not the record, so the record can be deleted
+				// once the imports are applied.
+				body.SetAttributeRaw("account_id", tokensOf(p.ZoneAccountRef()))
+				zoneDataBlock = newZoneDataBlock(p)
 			}
 		}
 	}
@@ -225,10 +228,13 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 	if importBlock != nil {
 		blocks = append(blocks, importBlock)
 	}
+	if zoneDataBlock != nil {
+		blocks = append(blocks, zoneDataBlock)
+	}
 
 	return &transform.TransformResult{
 		Blocks:         blocks,
-		RemoveOriginal: len(blocks) > 1, // Remove original if we generated a moved or import block
+		RemoveOriginal: len(blocks) > 1, // Remove original if we generated a moved, import or data block
 	}, nil
 }
 

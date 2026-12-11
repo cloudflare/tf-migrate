@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,7 +17,7 @@ import (
 
 func newMakeAccessPoliciesReusableCommand(cfg *config) *cobra.Command {
 	var idsPath, baseURL string
-	var check bool
+	var check, yes bool
 	var skipApps []string
 	cmd := &cobra.Command{
 		Use:   "make-access-policies-reusable",
@@ -39,6 +40,11 @@ precedence, and its conditions don't change. Each conversion is verified and
 marked in ` + accesspolicyphase.CheckFile + `; step 4 runs only when every
 checked policy is marked. Policies that are already reusable are skipped, so it
 is safe to re-run. --dry-run only checks.
+
+Converting can't be undone: the API has no way to make a reusable policy
+application-scoped again, and a state backup or git revert doesn't restore it.
+It asks before converting; --yes skips the question (for CI). A zone
+application's policy is converted only when the recorded account serves it.
 
 --skip-app <application ID> leaves an application on the manual path, for
 example one with a policy you can't bring into this configuration.
@@ -182,6 +188,17 @@ Credentials: CLOUDFLARE_API_TOKEN (Access: Apps and Policies Edit; Read for
 					_, _ = fmt.Fprintf(out, "%d policies on complete applications\n", len(complete))
 				}
 			} else {
+				if !cfg.dryRun && !yes {
+					pending := 0
+					for k, p := range complete {
+						if result.Converted[k] != p.ID {
+							pending++
+						}
+					}
+					if pending > 0 && !confirmConvert(cmd, pending) {
+						return fmt.Errorf("not confirmed: nothing was converted and %s was not changed", accesspolicyphase.CheckFile)
+					}
+				}
 				for _, o := range c.MakeReusable(complete, cfg.dryRun) {
 					line := fmt.Sprintf("%-40s %s  %s", o.Key, o.ID, o.Result)
 					if o.Err != nil {
@@ -222,8 +239,22 @@ Credentials: CLOUDFLARE_API_TOKEN (Access: Apps and Policies Edit; Read for
 	cmd.Flags().StringVar(&baseURL, "api-url", "https://api.cloudflare.com/client/v4", "Cloudflare API base URL")
 	cmd.Flags().BoolVar(&check, "check", false, "only check that each recorded application's policies are all in the record (run before step 2)")
 	cmd.Flags().StringSliceVar(&skipApps, "skip-app", nil, "application ID to leave on the manual path (repeatable)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "convert without asking (for CI); converting can't be undone")
 	_ = cmd.MarkFlagRequired("ids")
 	return cmd
+}
+
+// confirmConvert asks before step 3 converts pending policies, because
+// make_reusable is one-way.
+func confirmConvert(cmd *cobra.Command, pending int) bool {
+	out := cmd.OutOrStdout()
+	_, _ = fmt.Fprintf(out, "\nAbout to convert %d application-scoped policies to reusable policies.\n", pending)
+	_, _ = fmt.Fprintln(out, "This can't be undone: the API can't make a reusable policy application-scoped again,")
+	_, _ = fmt.Fprintln(out, "and a state backup or git revert doesn't restore it. Steps 1 and 2 can still be reverted now.")
+	_, _ = fmt.Fprint(out, "Convert? [y/N]: ")
+	answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
 }
 
 func cloudflareAuth() (func(*http.Request), error) {

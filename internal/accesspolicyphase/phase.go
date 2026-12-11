@@ -73,7 +73,7 @@ type Policy struct {
 	Type       string // v4 resource type
 	Name       string // resource name, also the record key
 	App        string // name of the application resource it is attached to
-	AccountID  string // account_id expression source; for a zone policy, read from the record
+	AccountID  string // account_id expression source; for a zone policy, read from the record (import IDs only)
 	ZoneID     string // zone_id expression source, zone policies only
 	Precedence string // precedence expression source
 	ForEach    bool   // the policy uses for_each; the record holds one entry per key
@@ -82,6 +82,19 @@ type Policy struct {
 // RecordRef is the record expression for p (a map of instances when ForEach).
 func (p Policy) RecordRef() string {
 	return fmt.Sprintf("terraform_data.%s.output.%s", Name, p.Name)
+}
+
+// ZoneDataName is the name of the v5 data "cloudflare_zone" that step 4 writes
+// next to a zone policy. The policy's account_id reads the zone's account from
+// it, not from the record, so the record isn't needed once the imports are
+// done.
+func (p Policy) ZoneDataName() string {
+	return Name + "_" + p.Name
+}
+
+// ZoneAccountRef is the v5 account_id expression for a zone policy.
+func (p Policy) ZoneAccountRef() string {
+	return "data.cloudflare_zone." + p.ZoneDataName() + ".account.id"
 }
 
 // Inspect reports whether block is an application-scoped policy the phased
@@ -451,12 +464,15 @@ func RenderRecord(policies []Policy) []byte {
 func RenderFrozen() []byte {
 	return hclwrite.Format([]byte(fmt.Sprintf(`# Written by tf-migrate (step 2 of the Access policy migration).
 # The policies are no longer in config. ignore_changes keeps the recorded IDs in
-# state; the v5 migration imports the policies by these IDs. Keep this file:
-# v5 policies migrated from zone_id read their account_id from it.
+# state; the v5 migration imports the policies by these IDs. prevent_destroy
+# stops a taint or -replace from emptying the record before the imports are
+# applied. After the step 4 apply, delete the import blocks. Delete this file
+# too unless an application's policies list still reads precedence from it.
 resource "terraform_data" %q {
   input = {}
   lifecycle {
-    ignore_changes = [input]
+    ignore_changes  = [input]
+    prevent_destroy = true
   }
 }
 

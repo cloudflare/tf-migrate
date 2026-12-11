@@ -147,6 +147,12 @@ func TestMakeReusable(t *testing.T) {
 		assert.Equal(t, "Bearer t", r.Header.Get("Authorization"))
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		switch {
+		case r.Method == http.MethodGet && len(parts) == 7: // accounts/A/access/apps/APP/policies/ID: zone pre-flight
+			if parts[1] != "A" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{"id": parts[6]}})
 		case r.Method == http.MethodGet && len(parts) == 5: // accounts/A/access/policies/ID
 			if !reusable[parts[4]] {
 				w.WriteHeader(http.StatusNotFound)
@@ -193,6 +199,17 @@ func TestMakeReusable(t *testing.T) {
 	again := c.MakeReusable(rec, false)
 	assert.Equal(t, "already reusable", again[0].Result)
 	assert.Equal(t, 2, puts, "re-run converts nothing")
+
+	// A zone application whose recorded account doesn't serve it (zone in
+	// another account): refused before make_reusable, dry run included.
+	other := map[string]RecordedPolicy{"d": {ID: "p4", ApplicationID: "app1", AccountID: "B", ZoneID: "Z"}}
+	for _, dryRun := range []bool{true, false} {
+		res := c.MakeReusable(other, dryRun)
+		assert.Equal(t, "failed", res[0].Result)
+		assert.ErrorContains(t, res[0].Err, "not converted: account B doesn't serve this zone application's policy (HTTP 404)")
+	}
+	assert.Equal(t, 2, puts, "nothing converted for an unreachable zone policy")
+	assert.False(t, reusable["p4"])
 
 	nested, err := ParseRecord([]byte(`{"fe": {"x": {"id": "p9", "application_id": "app1", "account_id": "A"}}}`))
 	require.NoError(t, err)

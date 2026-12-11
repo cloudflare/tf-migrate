@@ -87,7 +87,8 @@ type apiPolicy struct {
 
 // MakeReusable converts each recorded policy to a reusable policy, one at a
 // time, verifying each. It skips policies that are already reusable, so it
-// can be re-run. dryRun only checks.
+// can be re-run. A zone application's policy is converted only when the
+// recorded account serves it (reachableFromAccount). dryRun only checks.
 func (c *Client) MakeReusable(rec map[string]RecordedPolicy, dryRun bool) []Outcome {
 	keys := make([]string, 0, len(rec))
 	for k := range rec {
@@ -104,6 +105,13 @@ func (c *Client) MakeReusable(rec map[string]RecordedPolicy, dryRun bool) []Outc
 			o.Result, o.Err = "failed", err
 		case reusable:
 			o.Result = "already reusable"
+		default:
+			err = c.reachableFromAccount(p)
+		}
+		switch {
+		case o.Result != "":
+		case err != nil:
+			o.Result, o.Err = "failed", err
 		case dryRun:
 			o.Result = "would convert"
 		default:
@@ -132,6 +140,26 @@ func (c *Client) isReusable(p RecordedPolicy) (bool, error) {
 		return false, err
 	}
 	return r.Result.Reusable, nil
+}
+
+// reachableFromAccount checks, before converting a zone application's policy,
+// that the recorded account serves it. A converted policy is read, verified
+// and imported through that account, and make_reusable can't be undone: if
+// the account doesn't serve it (for example a zone in another account), the
+// policy would be converted but never verified, and step 4 would stay blocked.
+// Account applications convert through the account itself, so they skip it.
+func (c *Client) reachableFromAccount(p RecordedPolicy) error {
+	if p.ZoneID == "" {
+		return nil
+	}
+	status, body, err := c.do(http.MethodGet, fmt.Sprintf("/accounts/%s/access/apps/%s/policies/%s", url.PathEscape(p.AccountID), url.PathEscape(p.ApplicationID), url.PathEscape(p.ID)))
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("not converted: account %s doesn't serve this zone application's policy (%v), so the converted policy couldn't be verified or imported. Check that the zone belongs to that account", p.AccountID, apiError(status, body))
+	}
+	return nil
 }
 
 func (c *Client) convert(p RecordedPolicy) (string, error) {
