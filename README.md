@@ -38,6 +38,8 @@ Every target version below has been live-tested end-to-end against real Cloudfla
 | v4.52.8 – v4.52.9 (current latest) | v5.29.0 | 1 resource | Fewest known issues before v5.30.0 |
 | v4.52.8 – v4.52.9 (current latest) | v5.30.0 | **0 resources** | ✓ **Recommended** — no known issues |
 
+Resources that no released provider can migrate yet are left out of these counts. See the footnotes under [Resource Support by Provider Version](#resource-support-by-provider-version).
+
 **Why two starting points?** `cloudflare_ruleset` migrates cleanly from v4.52.5–v4.52.7 on every target version above (confirmed by live-testing v4.52.5 → v5.19.1 directly), because those v4 releases never write the two problem fields to state in the first place. v4.52.8+ does write them, and the v5 source schema wasn't patched to accept either field until v5.22.0 (and even then, only for `asset_name`; v5.29.0 and later accept both — see footnote 5 under [Resource Support by Provider Version](#resource-support-by-provider-version) for the exact mechanism).
 
 The [Resource Support by Provider Version](#resource-support-by-provider-version) grid below reflects testing from v4.52.8+ (the realistic default, since it's what `~> 4.52.7` style constraints and fresh installs resolve to). If you're specifically on v4.52.5–v4.52.7, read the section immediately below instead — the picture is meaningfully better.
@@ -59,6 +61,8 @@ The [Resource Support by Provider Version](#resource-support-by-provider-version
 **Target v5.30.0.** It's the only validated version with no known issues, from either v4 starting point. If you can't move to v5.30.0, v5.29.0's one known issue only matters if you manage `cloudflare_address_map`. Before v5.29.0, v5.22.0 is the next best: its `cloudflare_d1_database` issue has a tf-migrate client-side workaround (see footnote 3 under [Resource Support by Provider Version](#resource-support-by-provider-version)), so **every resource this project tests except `cloudflare_address_map` migrates cleanly from v4.52.5–v4.52.7 at v5.22.0 — including `cloudflare_ruleset`.**
 
 `cloudflare_byo_ip_prefix` is left out of the table above entirely rather than counted as a failure: it requires a real BGP-announced IP prefix, which no test environment has — it's N/A at every version, for every source version, unrelated to any of this.
+
+`cloudflare_cloud_connector_rules` is left out too: no released provider can upgrade its v4 state, so it fails at every version above (footnote 10).
 
 > **Empirically confirmed, not just inferred:** we live-tested a direct v4.52.5 → v5.19.1 migration of `cloudflare_ruleset` and `cloudflare_api_token` against real Cloudflare infrastructure. `ruleset` applied with zero references to `asset_name`/`content_converter` anywhere in plan, apply, or error output. The only failure was the already-known, already-documented `api_token` swap bug above — confirming it's unrelated to v4 source version.
 
@@ -102,6 +106,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | **Bot Management** | `cloudflare_bot_management` | `cloudflare_bot_management` | resource |
 | **Cache** | `cloudflare_tiered_cache` | `cloudflare_tiered_cache` | resource |
 | **Certificate Packs** | `cloudflare_certificate_pack` | `cloudflare_certificate_pack` | resource |
+| **Cloud Connector** | `cloudflare_cloud_connector_rules` | `cloudflare_cloud_connector_rules` | resource |
 | **Custom Hostnames** | `cloudflare_custom_hostname` | `cloudflare_custom_hostname` | resource |
 | | `cloudflare_custom_hostname_fallback_origin` | `cloudflare_custom_hostname_fallback_origin` | resource |
 | **Custom Pages** | `cloudflare_custom_pages` | `cloudflare_custom_pages` | resource |
@@ -211,6 +216,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 | **Bot Management** | `cloudflare_bot_management` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Cache** | `cloudflare_tiered_cache` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Certificate Packs** | `cloudflare_certificate_pack` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Cloud Connector** | `cloudflare_cloud_connector_rules` | ❌¹⁰ | ❌¹⁰ | ❌¹⁰ | ❌¹⁰ | ❌¹⁰ | ❌¹⁰ | ❌¹⁰ |
 | **Custom Hostnames** | `cloudflare_custom_hostname` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_custom_hostname_fallback_origin` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Custom Pages** | `cloudflare_custom_pages` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -296,6 +302,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 5. State upgrade fails outright for **any ruleset with an `action_parameters` block** (used by common rule types like URL rewrites, cache settings, and headers) — not just rulesets that explicitly configure `asset_name`/`content_converter`. Terraform always writes optional attributes to state, null or not, and v4 started writing these two keys in its last two releases: `asset_name` in **v4.52.8** and `content_converter` in **v4.52.9** (the current latest v4 release). The v5 source schema wasn't patched to accept `asset_name` until v5.22.0, and still doesn't accept `content_converter` as of v5.23.0 — so this fails on every released v5 through v5.27.0 **if your v4 state contains either field**. v5.29.0 and later accept both fields and pass. **If you're on v4.52.5–v4.52.7, your state never contains these keys, so this bug cannot occur for you at all** — see [Migrating from v4.52.5 – v4.52.7 specifically](#migrating-from-v4525--v4527-specifically) above for the complete picture, empirically confirmed. No config-level workaround once it does apply. See the [Cloudflare Provider v5 Upgrade Guide](https://github.com/cloudflare/terraform-provider-cloudflare/blob/main/docs/guides/version-5-upgrade.md#cloudflare_ruleset) for details.
 6. `service_mode_v2` schema gained new fields at v5.23.0; upgrading state written by earlier providers fails. Not yet root-caused upstream. Passes at v5.29.0 and later.
 7. Before v5.30.0 the provider can't upgrade v4 state for an address map with `ips` and plans a replacement when `ips` or `memberships` change ([provider #7299](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299)); v5.30.0 upgrades the state and updates both in place. Excluded from the matrix before v5.30.0. The e2e fixture is an address map with no IPs or memberships. See [`internal/resources/address_map/README.md`](internal/resources/address_map/README.md).
+10. No released provider can upgrade v4 Cloud Connector rules state: v4 writes schema version 1, and v5 only has an upgrader for version 0, so the plan fails with "Terraform was expecting an implementation for version 1 upgrade." tf-migrate migrates the config, but the apply fails until the provider ships a state upgrader. Confirmed by planning hand-written v4 state without refresh against every version in this grid and v5.19.0; excluded from the matrix. See [`internal/resources/cloud_connector_rules/README.md`](internal/resources/cloud_connector_rules/README.md).
 
 </details>
 
