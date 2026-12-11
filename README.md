@@ -101,6 +101,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | **Argo** | `cloudflare_argo` | `cloudflare_argo_smart_routing` / `cloudflare_argo_tiered_caching` | resource |
 | **Bot Management** | `cloudflare_bot_management` | `cloudflare_bot_management` | resource |
 | **Cache** | `cloudflare_tiered_cache` | `cloudflare_tiered_cache` | resource |
+| | `cloudflare_zone_cache_reserve` | `cloudflare_zone_cache_reserve` | resource |
 | **Certificate Packs** | `cloudflare_certificate_pack` | `cloudflare_certificate_pack` | resource |
 | **Custom Hostnames** | `cloudflare_custom_hostname` | `cloudflare_custom_hostname` | resource |
 | | `cloudflare_custom_hostname_fallback_origin` | `cloudflare_custom_hostname_fallback_origin` | resource |
