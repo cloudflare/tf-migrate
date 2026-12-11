@@ -83,6 +83,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_device_profiles"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_dex_test"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_dlp_custom_profile"
+	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_dns_location"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_gateway_certificate"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_gateway_policy"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_gateway_settings"
@@ -192,6 +193,7 @@ func RegisterAllMigrations() {
 	zero_trust_split_tunnel.NewV4ToV5Migrator()
 	zero_trust_dex_test.NewV4ToV5Migrator()
 	zero_trust_dlp_custom_profile.NewV4ToV5Migrator()
+	zero_trust_dns_location.NewV4ToV5Migrator()
 	zero_trust_gateway_certificate.NewV4ToV5Migrator()
 	zero_trust_gateway_policy.NewV4ToV5Migrator()
 	zero_trust_gateway_settings.NewV4ToV5Migrator()

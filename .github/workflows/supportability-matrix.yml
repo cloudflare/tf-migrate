@@ -60,6 +60,8 @@ name: Supportability Matrix
 # predate the provider's state-upgrade and in-place update fix (5.30.0 has it).
 # zero_trust_access_short_lived_certificate is excluded through 5.21.1 because those
 # versions can't upgrade its v4 state and plan a replacement instead.
+# zero_trust_dns_location is excluded for every listed target because no released
+# provider can upgrade v4 location state or move cloudflare_teams_location.
 
 concurrency:
   group: supportability-matrix
@@ -111,21 +113,21 @@ jobs:
       matrix:
         include:
           - version: "5.19.0"
-            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,zero_trust_access_group,address_map,zero_trust_access_short_lived_certificate"
+            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,zero_trust_access_group,address_map,zero_trust_access_short_lived_certificate,zero_trust_dns_location"
           - version: "5.19.1"
-            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,address_map,zero_trust_access_short_lived_certificate"
+            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,address_map,zero_trust_access_short_lived_certificate,zero_trust_dns_location"
           - version: "5.20.0"
-            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,load_balancer,load_balancer_pool,address_map,zero_trust_access_short_lived_certificate"
+            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,load_balancer,load_balancer_pool,address_map,zero_trust_access_short_lived_certificate,zero_trust_dns_location"
           - version: "5.21.1"
-            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,load_balancer,load_balancer_pool,address_map,zero_trust_access_short_lived_certificate"
+            exclude: "byo_ip_prefix,d1_database,ruleset,api_token,load_balancer,load_balancer_pool,address_map,zero_trust_access_short_lived_certificate,zero_trust_dns_location"
           - version: "5.22.0"
-            exclude: "byo_ip_prefix,ruleset,address_map"
+            exclude: "byo_ip_prefix,ruleset,address_map,zero_trust_dns_location"
           - version: "5.23.0"
-            exclude: "byo_ip_prefix,ruleset,zero_trust_device_profiles,zero_trust_split_tunnel,zero_trust_device_managed_networks,zero_trust_local_fallback_domain,address_map"
+            exclude: "byo_ip_prefix,ruleset,zero_trust_device_profiles,zero_trust_split_tunnel,zero_trust_device_managed_networks,zero_trust_local_fallback_domain,address_map,zero_trust_dns_location"
           - version: "5.29.0"
-            exclude: "byo_ip_prefix,address_map"
+            exclude: "byo_ip_prefix,address_map,zero_trust_dns_location"
           - version: "5.30.0"
-            exclude: "byo_ip_prefix"
+            exclude: "byo_ip_prefix,zero_trust_dns_location"
     steps:
       - name: Checkout tf-migrate
         uses: actions/checkout@v7
