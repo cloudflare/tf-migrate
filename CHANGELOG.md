@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [v1.4.0] - 2026-12-11
+
+### Added
+
+- **zero_trust_access_policy**: app-scoped policies (`cloudflare_access_policy` or `cloudflare_zero_trust_access_policy` with `application_id`) migrate without recreating them. A phased flow records each policy ID, removes the policies from v4 state, converts them to reusable policies with the new `make-access-policies-reusable` command, and imports them as `cloudflare_zero_trust_access_policy` with the same IDs and precedence. Supports `account_id` and `zone_id` policies, `for_each`, and local modules. Step 3 can't be undone and asks before converting (`--yes` for CI). See "Phased Migration (app-scoped Access policies)" in the README. Previously these policies took a manual path that recreated them with new IDs ([#364](https://github.com/cloudflare/tf-migrate/pull/364))
+- **zero_trust_access_short_lived_certificate**: migrate `cloudflare_access_ca_certificate` and `cloudflare_zero_trust_access_short_lived_certificate`. `application_id` becomes `app_id`, the legacy name gets a `moved {}` block, and references are rewritten. Needs provider `5.22.0` or later ([#374](https://github.com/cloudflare/tf-migrate/pull/374))
+- **address_map**: migrate `cloudflare_address_map`. `ips` blocks become a list of strings and `memberships` blocks become objects, including `dynamic` blocks. References that may rely on the old `ips` shape or the removed `can_delete` get a warning ([#368](https://github.com/cloudflare/tf-migrate/pull/368))
+- **zero_trust_access_identity_provider** data source (also the v4 name `cloudflare_access_identity_provider`): migrated to a lookup by `identity_provider_id`, found by name through `cloudflare_zero_trust_access_identity_providers` ([#367](https://github.com/cloudflare/tf-migrate/pull/367))
+- Provider `5.30.0` is part of the end-to-end supportability matrix ([#373](https://github.com/cloudflare/tf-migrate/pull/373))
+
+### Changed
+
+- Built with Go 1.27.5, which fixes standard library vulnerabilities reachable from tf-migrate: GO-2026-6859, GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052. `golang.org/x/text` is updated to `v0.39.0` for GO-2026-5970 ([#384](https://github.com/cloudflare/tf-migrate/pull/384), [#387](https://github.com/cloudflare/tf-migrate/pull/387))
+
+### Fixed
+
+- **argo**, **tiered_cache**: a v4 `cloudflare_argo` with `tiered_caching` and a `cloudflare_tiered_cache` for the same zone became two `cloudflare_argo_tiered_caching` resources managing one setting. Only the one derived from `cloudflare_tiered_cache` is kept, and the duplicate's import block is removed ([#371](https://github.com/cloudflare/tf-migrate/pull/371))
+- **argo**, **tiered_cache**: the generated `cloudflare_argo_tiered_caching` import block uses the `zone_id` expression as its ID instead of a `<zone_id>` placeholder to fill in by hand ([#369](https://github.com/cloudflare/tf-migrate/pull/369))
+- **workers_script**: references to `.name` are rewritten to `.script_name` ([#379](https://github.com/cloudflare/tf-migrate/pull/379))
+- **account_member**: references to `email_address` and `role_ids` are rewritten to `email` and `roles` ([#380](https://github.com/cloudflare/tf-migrate/pull/380))
+- **authenticated_origin_pulls**: references to per-hostname resources keep the `cloudflare_authenticated_origin_pulls` type. They were rewritten to `cloudflare_authenticated_origin_pulls_settings`, which failed validate ([#383](https://github.com/cloudflare/tf-migrate/pull/383))
+- **zone_settings_override** in a local module: `import {}` blocks are written next to each `module` block that calls it (with `--recursive`), instead of inside the module, where `terraform init` rejects them ([#367](https://github.com/cloudflare/tf-migrate/pull/367))
+- **load_balancer**: `dynamic "rules"` blocks are converted to `for` expressions; static and dynamic rules together keep their order with `concat()` ([#367](https://github.com/cloudflare/tf-migrate/pull/367))
+- **zone** data source: with `zone_id` set, `account_id` and `name` are dropped, instead of producing both `zone_id` and `filter` ([#367](https://github.com/cloudflare/tf-migrate/pull/367))
+- **zero_trust_access_service_token**: warns when `min_days_for_renewal` is removed. v5 doesn't renew tokens, so a token with a finite `duration` now expires ([#367](https://github.com/cloudflare/tf-migrate/pull/367))
+
+---
+
 ## [v1.3.0] - 2026-11-20
 
 ### Added
