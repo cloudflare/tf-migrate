@@ -647,3 +647,139 @@ func TestPreflightClassifiesPhasedPolicies(t *testing.T) {
 	assert.Equal(t, classAutoMigrated, class["looped"], "phased")
 	assert.Equal(t, classManualIntervention, class["counted"], "manual: count")
 }
+
+const commentedZoneSettings = `
+# tf-migrate: resource "cloudflare_zone_settings_override" "s" {
+# tf-migrate:   zone_id = var.zone_id
+# tf-migrate:   settings {
+# tf-migrate:     brotli = "on"
+# tf-migrate:   }
+# tf-migrate: }
+
+removed {
+  from = cloudflare_zone_settings_override.s
+  lifecycle {
+    destroy = false
+  }
+}
+`
+
+// Phase-1 comments from zone_settings_override must not send live app-scoped
+// policies to phase 2 (v5): steps 1 and 2 run first.
+func TestAccessPolicyPhased_ExistingPhaseOneComments(t *testing.T) {
+	const v4Provider = `terraform {
+  required_providers {
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 4.52"
+    }
+  }
+}
+`
+	dir := t.TempDir()
+	main := filepath.Join(dir, "main.tf")
+	src := v4Provider + strings.Replace(twoPolicies, "var.prec_first", "2", 1) + commentedZoneSettings
+	require.NoError(t, os.WriteFile(main, []byte(src), 0600))
+	cfg := phasedCfg(dir)
+	read := func() string { b, err := os.ReadFile(main); require.NoError(t, err); return string(b) }
+
+	// No record: step 1.
+	out := runWithAnswers(t, cfg)
+	assert.Contains(t, out, "step 1 of 4")
+	assert.Equal(t, accesspolicyphase.Recorded, accesspolicyphase.StateOf(dir))
+	assert.Equal(t, src, read())
+
+	// Recorded: step 2 waits for the check.
+	out = runWithAnswers(t, cfg)
+	assert.Contains(t, out, "step 2 of 4 needs the check first")
+	assert.Equal(t, accesspolicyphase.Recorded, accesspolicyphase.StateOf(dir))
+	assert.Equal(t, src, read())
+
+	// Recorded and checked: step 2, still on v4, the earlier comments kept.
+	checkAll(t, dir)
+	out = runWithAnswers(t, cfg)
+	assert.Contains(t, out, "this is step 2 of 4")
+	assert.NotContains(t, out, "Phase 2")
+	assert.Equal(t, accesspolicyphase.Frozen, accesspolicyphase.StateOf(dir))
+	m := read()
+	assert.Contains(t, m, v4Provider)
+	assert.Contains(t, m, commentedZoneSettings)
+	assert.Contains(t, m, "# tf-migrate: resource \"cloudflare_access_policy\" \"first\"")
+	assert.Contains(t, m, "# tf-migrate: resource \"cloudflare_access_policy\" \"second\"")
+	assert.Equal(t, 3, strings.Count(m, "destroy = false"))
+
+	// Step 4 waits for the convert run, then restores everything.
+	out = runWithAnswers(t, cfg)
+	assert.Contains(t, out, "not converted to reusable yet: first, second")
+	assert.Equal(t, m, read())
+	convertAll(t, dir)
+	out = runWithAnswers(t, cfg)
+	assert.Contains(t, out, "step 4 of 4")
+	m = read()
+	assert.NotContains(t, m, "# tf-migrate:")
+	assert.Contains(t, m, `resource "cloudflare_zero_trust_access_policy" "first"`)
+	assert.Contains(t, m, `resource "cloudflare_zone_setting"`)
+}
+
+// With --recursive, a directory at step 4 must not take a directory at
+// step 1 or 2 to v5 with it.
+func TestAccessPolicyPhased_MixedDirectories(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	src := strings.Replace(twoPolicies, "var.prec_first", "2", 1)
+	cfg := phasedCfg(root)
+	cfg.recursive = true
+	read := func(dir string) string {
+		c, err := os.ReadFile(filepath.Join(dir, "main.tf"))
+		require.NoError(t, err)
+		return string(c)
+	}
+
+	// a: ready for step 4.
+	require.NoError(t, os.MkdirAll(a, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(a, "main.tf"), []byte(src), 0600))
+	runWithAnswers(t, cfg)
+	checkAll(t, a)
+	runWithAnswers(t, cfg)
+	convertAll(t, a)
+	frozenA := read(a)
+	require.Contains(t, frozenA, "# tf-migrate:")
+
+	// b: new, step 1.
+	require.NoError(t, os.MkdirAll(b, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(b, "main.tf"), []byte(src), 0600))
+	out := runWithAnswers(t, cfg)
+	assert.Contains(t, out, "step 1 of 4")
+	assert.Equal(t, accesspolicyphase.Recorded, accesspolicyphase.StateOf(b))
+	assert.Equal(t, src, read(b))
+	assert.Equal(t, frozenA, read(a))
+
+	// b: step 2.
+	checkAll(t, b)
+	out = runWithAnswers(t, cfg)
+	assert.NotContains(t, out, "Phase 2")
+	assert.Equal(t, accesspolicyphase.Frozen, accesspolicyphase.StateOf(b))
+	assert.Contains(t, read(b), "# tf-migrate: resource \"cloudflare_access_policy\" \"first\"")
+	assert.Equal(t, frozenA, read(a))
+
+	// Both: step 4.
+	convertAll(t, b)
+	runWithAnswers(t, cfg)
+	for _, dir := range []string{a, b} {
+		assert.NotContains(t, read(dir), "# tf-migrate:")
+		assert.Contains(t, read(dir), `resource "cloudflare_zero_trust_access_policy" "first"`)
+	}
+}
+
+// Without a frozen record there is no Access policy step to announce.
+func TestPhaseTwo_NoAccessPolicyStepWithoutFrozenRecord(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "main.tf")
+	require.NoError(t, os.WriteFile(main, []byte("provider \"cloudflare\" {}\n"+commentedZoneSettings), 0600))
+	out := runWithAnswers(t, phasedCfg(dir))
+	assert.Contains(t, out, "Phase 2")
+	assert.NotContains(t, out, "Access policy migration")
+	m, err := os.ReadFile(main)
+	require.NoError(t, err)
+	assert.Contains(t, string(m), `resource "cloudflare_zone_setting"`)
+}

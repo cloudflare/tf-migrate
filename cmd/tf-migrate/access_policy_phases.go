@@ -287,11 +287,12 @@ func confirmAccessPoliciesReusable(cfg config) (bool, error) {
 	if cfg.skipPhaseCheck {
 		return true, nil
 	}
-	ok := true
+	ok, frozen := true, false
 	for _, d := range dirs {
 		if d.state != accesspolicyphase.Frozen {
 			continue
 		}
+		frozen = true
 		// The convert run marks each policy it made (or found) reusable.
 		r, found, err := accesspolicyphase.ReadCheck(d.dir)
 		if err != nil {
@@ -324,7 +325,7 @@ func confirmAccessPoliciesReusable(cfg config) (bool, error) {
 			fmt.Printf("%s: not converted to reusable yet: %s\n", relDir(cfg, d.dir), strings.Join(pending, ", "))
 		}
 	}
-	if ok {
+	if ok && frozen {
 		fmt.Println("Access policy migration — step 4 of 4: migrate to v5")
 	}
 	return ok, nil
