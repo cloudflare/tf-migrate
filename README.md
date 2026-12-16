@@ -145,7 +145,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | **URL Normalization** | `cloudflare_url_normalization_settings` | `cloudflare_url_normalization_settings` | resource |
 | **Workers** | `cloudflare_worker_script` / `cloudflare_workers_script` | `cloudflare_workers_script` | resource |
 | | `cloudflare_worker_route` / `cloudflare_workers_route` | `cloudflare_workers_route` | resource |
-| | `cloudflare_worker_domain` | `cloudflare_workers_custom_domain` | resource |
+| | `cloudflare_worker_domain` / `cloudflare_workers_domain` | `cloudflare_workers_custom_domain` | resource |
 | | `cloudflare_workers_kv` | `cloudflare_workers_kv` | resource |
 | | `cloudflare_workers_kv_namespace` | `cloudflare_workers_kv_namespace` | resource |
 | | `cloudflare_workers_for_platforms_namespace` / `cloudflare_workers_for_platforms_dispatch_namespace` | `cloudflare_workers_for_platforms_dispatch_namespace` | resource |
@@ -254,7 +254,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 | **URL Normalization** | `cloudflare_url_normalization_settings` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Workers** | `cloudflare_workers_script` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_route` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | `cloudflare_workers_custom_domain` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| | `cloudflare_workers_custom_domain`¹³ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_kv` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_kv_namespace` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_for_platforms_dispatch_namespace` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -296,6 +296,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 5. State upgrade fails outright for **any ruleset with an `action_parameters` block** (used by common rule types like URL rewrites, cache settings, and headers) — not just rulesets that explicitly configure `asset_name`/`content_converter`. Terraform always writes optional attributes to state, null or not, and v4 started writing these two keys in its last two releases: `asset_name` in **v4.52.8** and `content_converter` in **v4.52.9** (the current latest v4 release). The v5 source schema wasn't patched to accept `asset_name` until v5.22.0, and still doesn't accept `content_converter` as of v5.23.0 — so this fails on every released v5 through v5.27.0 **if your v4 state contains either field**. v5.29.0 and later accept both fields and pass. **If you're on v4.52.5–v4.52.7, your state never contains these keys, so this bug cannot occur for you at all** — see [Migrating from v4.52.5 – v4.52.7 specifically](#migrating-from-v4525--v4527-specifically) above for the complete picture, empirically confirmed. No config-level workaround once it does apply. See the [Cloudflare Provider v5 Upgrade Guide](https://github.com/cloudflare/terraform-provider-cloudflare/blob/main/docs/guides/version-5-upgrade.md#cloudflare_ruleset) for details.
 6. `service_mode_v2` schema gained new fields at v5.23.0; upgrading state written by earlier providers fails. Not yet root-caused upstream. Passes at v5.29.0 and later.
 7. Before v5.30.0 the provider can't upgrade v4 state for an address map with `ips` and plans a replacement when `ips` or `memberships` change ([provider #7299](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299)); v5.30.0 upgrades the state and updates both in place. Excluded from the matrix before v5.30.0. The e2e fixture is an address map with no IPs or memberships. See [`internal/resources/address_map/README.md`](internal/resources/address_map/README.md).
+13. ✅ covers configs written with `cloudflare_worker_domain`. tf-migrate also migrates the plural v4 alias `cloudflare_workers_domain` and writes a `moved {}` block for it, but no released v5 provider, up to and including v5.30.0, can move state from that name: the resource's `MoveState` only accepts `cloudflare_worker_domain`, so plan fails on the alias's `moved {}` block until the provider accepts both names. This comes from reading the provider source, not from a live run.
 
 </details>
 
