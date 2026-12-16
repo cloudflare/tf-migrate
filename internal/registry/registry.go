@@ -60,6 +60,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/snippet_rules"
 	"github.com/cloudflare/tf-migrate/internal/resources/spectrum_application"
 	"github.com/cloudflare/tf-migrate/internal/resources/tiered_cache"
+	"github.com/cloudflare/tf-migrate/internal/resources/total_tls"
 	"github.com/cloudflare/tf-migrate/internal/resources/turnstile_widget"
 	"github.com/cloudflare/tf-migrate/internal/resources/url_normalization_settings"
 	"github.com/cloudflare/tf-migrate/internal/resources/worker_route"
@@ -167,6 +168,7 @@ func RegisterAllMigrations() {
 	snippet.NewV4ToV5Migrator()
 	snippet_rules.NewV4ToV5Migrator()
 	tiered_cache.NewV4ToV5Migrator()
+	total_tls.NewV4ToV5Migrator()
 	spectrum_application.NewV4ToV5Migrator()
 	turnstile_widget.NewV4ToV5Migrator()
 	url_normalization_settings.NewV4ToV5Migrator()

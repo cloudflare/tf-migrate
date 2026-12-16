@@ -141,6 +141,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | **Snippets** | `cloudflare_snippet` | `cloudflare_snippet` | resource |
 | | `cloudflare_snippet_rules` | `cloudflare_snippet_rules` | resource |
 | **Spectrum** | `cloudflare_spectrum_application` | `cloudflare_spectrum_application` | resource |
+| **Total TLS** | `cloudflare_total_tls` | `cloudflare_total_tls` | resource |
 | **Turnstile** | `cloudflare_turnstile_widget` | `cloudflare_turnstile_widget` | resource |
 | **URL Normalization** | `cloudflare_url_normalization_settings` | `cloudflare_url_normalization_settings` | resource |
 | **Workers** | `cloudflare_worker_script` / `cloudflare_workers_script` | `cloudflare_workers_script` | resource |
