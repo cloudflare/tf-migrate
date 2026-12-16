@@ -22,7 +22,17 @@ The v5 provider can't upgrade v4 state for this resource. Its state upgrader rea
 
 tf-migrate prints a warning for each resource with its import ID. Before the first v5 plan, for each one:
 
-1. Remove the v4 state entry with `terraform state rm 'cloudflare_hostname_tls_setting.<name>'`. The setting in Cloudflare doesn't change. Where `state rm` isn't available, comment out the resource block (Terraform rejects a `removed` block for a resource that's still declared), add `removed { from = cloudflare_hostname_tls_setting.<name> lifecycle { destroy = false } }`, and apply with the v4 provider. Then delete the `removed` block and restore the resource.
+1. Remove the v4 state entry with `terraform state rm 'cloudflare_hostname_tls_setting.<name>'`. The setting in Cloudflare doesn't change. Where `state rm` isn't available, comment out the resource block (Terraform rejects a `removed` block for a resource that's still declared), add this block, and apply with the v4 provider. Then delete the `removed` block and restore the resource.
+
+   ```hcl
+   removed {
+     from = cloudflare_hostname_tls_setting.example
+     lifecycle {
+       destroy = false
+     }
+   }
+   ```
+
 2. Import it with the v5 provider. The import ID is `<zone_id>/<setting_id>/<hostname>`:
 
 ```hcl
