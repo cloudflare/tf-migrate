@@ -60,6 +60,8 @@ The [Resource Support by Provider Version](#resource-support-by-provider-version
 
 `cloudflare_byo_ip_prefix` is left out of the table above entirely rather than counted as a failure: it requires a real BGP-announced IP prefix, which no test environment has — it's N/A at every version, for every source version, unrelated to any of this.
 
+`cloudflare_hostname_tls_setting` is also left out of the table above. No target version can upgrade its v4 state, so it needs a state rm and an import at every version (footnote 12 under [Resource Support by Provider Version](#resource-support-by-provider-version)).
+
 > **Empirically confirmed, not just inferred:** we live-tested a direct v4.52.5 → v5.19.1 migration of `cloudflare_ruleset` and `cloudflare_api_token` against real Cloudflare infrastructure. `ruleset` applied with zero references to `asset_name`/`content_converter` anywhere in plan, apply, or error output. The only failure was the already-known, already-documented `api_token` swap bug above — confirming it's unrelated to v4 source version.
 
 ### Prerequisites
@@ -110,6 +112,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | **DNS** | `cloudflare_record` | `cloudflare_dns_record` | resource |
 | | `cloudflare_zone_dnssec` | `cloudflare_zone_dnssec` | resource |
 | **Healthchecks** | `cloudflare_healthcheck` | `cloudflare_healthcheck` | resource |
+| **Hostname TLS Settings** | `cloudflare_hostname_tls_setting` | `cloudflare_hostname_tls_setting` | resource ⚠ |
 | **Hyperdrive** | `cloudflare_hyperdrive_config` | `cloudflare_hyperdrive_config` | resource |
 | **IP Access Rules** | `cloudflare_access_rule` | `cloudflare_access_rule` | resource |
 | **Leaked Credentials** | `cloudflare_leaked_credential_check` | `cloudflare_leaked_credential_check` | resource |
@@ -219,6 +222,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 | **DNS** | `cloudflare_record` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_zone_dnssec` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Healthchecks** | `cloudflare_healthcheck` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Hostname TLS Settings** | `cloudflare_hostname_tls_setting` | ❌¹² | ❌¹² | ❌¹² | ❌¹² | ❌¹² | ❌¹² | ❌¹² |
 | **Hyperdrive** | `cloudflare_hyperdrive_config` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **IP Access Rules** | `cloudflare_access_rule` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Leaked Credentials** | `cloudflare_leaked_credential_check` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -296,6 +300,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 5. State upgrade fails outright for **any ruleset with an `action_parameters` block** (used by common rule types like URL rewrites, cache settings, and headers) — not just rulesets that explicitly configure `asset_name`/`content_converter`. Terraform always writes optional attributes to state, null or not, and v4 started writing these two keys in its last two releases: `asset_name` in **v4.52.8** and `content_converter` in **v4.52.9** (the current latest v4 release). The v5 source schema wasn't patched to accept `asset_name` until v5.22.0, and still doesn't accept `content_converter` as of v5.23.0 — so this fails on every released v5 through v5.27.0 **if your v4 state contains either field**. v5.29.0 and later accept both fields and pass. **If you're on v4.52.5–v4.52.7, your state never contains these keys, so this bug cannot occur for you at all** — see [Migrating from v4.52.5 – v4.52.7 specifically](#migrating-from-v4525--v4527-specifically) above for the complete picture, empirically confirmed. No config-level workaround once it does apply. See the [Cloudflare Provider v5 Upgrade Guide](https://github.com/cloudflare/terraform-provider-cloudflare/blob/main/docs/guides/version-5-upgrade.md#cloudflare_ruleset) for details.
 6. `service_mode_v2` schema gained new fields at v5.23.0; upgrading state written by earlier providers fails. Not yet root-caused upstream. Passes at v5.29.0 and later.
 7. Before v5.30.0 the provider can't upgrade v4 state for an address map with `ips` and plans a replacement when `ips` or `memberships` change ([provider #7299](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299)); v5.30.0 upgrades the state and updates both in place. Excluded from the matrix before v5.30.0. The e2e fixture is an address map with no IPs or memberships. See [`internal/resources/address_map/README.md`](internal/resources/address_map/README.md).
+12. The v5 provider can't upgrade v4 state for this resource (the state upgrader is the same in v5.19.0 and v5.30.0). It reads v4 state with the v5 schema, so the string `value` doesn't decode as a dynamic value and `setting_id` comes out empty. Each resource needs a `terraform state rm` and an `import {}` with v5, so the matrix excludes it. See [`internal/resources/hostname_tls_setting/README.md`](internal/resources/hostname_tls_setting/README.md).
 
 </details>
 
