@@ -30,6 +30,8 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/custom_ssl"
 	"github.com/cloudflare/tf-migrate/internal/resources/d1_database"
 	"github.com/cloudflare/tf-migrate/internal/resources/dns_record"
+	"github.com/cloudflare/tf-migrate/internal/resources/email_routing_rule"
+	"github.com/cloudflare/tf-migrate/internal/resources/email_routing_settings"
 	"github.com/cloudflare/tf-migrate/internal/resources/healthcheck"
 	"github.com/cloudflare/tf-migrate/internal/resources/hyperdrive_config"
 	"github.com/cloudflare/tf-migrate/internal/resources/leaked_credential_check"
@@ -135,6 +137,8 @@ func RegisterAllMigrations() {
 	custom_hostname_fallback_origin.NewV4ToV5Migrator()
 	custom_pages.NewV4ToV5Migrator()
 	dns_record.NewV4ToV5Migrator()
+	email_routing_rule.NewV4ToV5Migrator()
+	email_routing_settings.NewV4ToV5Migrator()
 	healthcheck.NewV4ToV5Migrator()
 	hyperdrive_config.NewV4ToV5Migrator()
 	leaked_credential_check.NewV4ToV5Migrator()
