@@ -77,9 +77,14 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 			"until the state entry is replaced. The setting in Cloudflare doesn't change.\n\n" +
 			"  1. Remove the v4 state entry without destroying it:\n" +
 			"       terraform state rm '" + resourceType + "." + name + "'\n" +
-			"     If state rm isn't available, comment out the resource, apply\n" +
-			"     removed { from = " + resourceType + "." + name + " lifecycle { destroy = false } }\n" +
-			"     with the v4 provider, then restore the resource.\n" +
+			"     If state rm isn't available, comment out the resource and apply this\n" +
+			"     with the v4 provider, then delete it and restore the resource:\n" +
+			"       removed {\n" +
+			"         from = " + resourceType + "." + name + "\n" +
+			"         lifecycle {\n" +
+			"           destroy = false\n" +
+			"         }\n" +
+			"       }\n" +
 			"  2. Import it with the v5 provider (ID format <zone_id>/<setting_id>/<hostname>):\n" +
 			"       import {\n" +
 			"         to = " + resourceType + "." + name + "\n" +
