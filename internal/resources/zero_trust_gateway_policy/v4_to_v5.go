@@ -2,9 +2,11 @@ package zero_trust_gateway_policy
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal"
@@ -110,6 +112,13 @@ func (m *V4ToV5Migrator) processRuleSettingsBlock(ruleSettingsBlock *hclwrite.Bl
 	// Rename fields at rule_settings level
 	tfhcl.RenameAttribute(ruleSettingsBody, "block_page_reason", "block_reason")
 
+	// v4 add_headers maps each header to a string; v5 maps it to a list.
+	if attr := ruleSettingsBody.GetAttribute("add_headers"); attr != nil {
+		if expr, err := convertAddHeaders(attr); err == nil {
+			_ = tfhcl.SetAttributeFromExpressionString(ruleSettingsBody, "add_headers", expr)
+		}
+	}
+
 	// Convert all nested MaxItems:1 blocks to attributes
 	// These blocks need to be converted to attribute syntax with =
 	nestedBlocks := []string{
@@ -169,6 +178,35 @@ func (m *V4ToV5Migrator) processRuleSettingsBlock(ruleSettingsBlock *hclwrite.Bl
 			tfhcl.ConvertSingleBlockToAttribute(ruleSettingsBody, blockName, blockName)
 		}
 	}
+}
+
+// convertAddHeaders rewrites a v4 add_headers value (header => string) as v5
+// (header => list of strings). In an object literal each value is wrapped in
+// a list, and values that are already lists are kept. Any other expression,
+// such as a variable, becomes a for expression that wraps each value.
+func convertAddHeaders(attr *hclwrite.Attribute) (string, error) {
+	src := []byte(strings.TrimSpace(string(attr.Expr().BuildTokens(nil).Bytes())))
+	parsed, diags := hclsyntax.ParseExpression(src, "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return "", diags
+	}
+	obj, ok := parsed.(*hclsyntax.ObjectConsExpr)
+	if !ok {
+		return fmt.Sprintf("{ for k, v in %s : k => [v] }", src), nil
+	}
+	if len(obj.Items) == 0 {
+		return "{}", nil
+	}
+	items := make([]string, 0, len(obj.Items))
+	for _, item := range obj.Items {
+		key := string(item.KeyExpr.Range().SliceBytes(src))
+		value := string(item.ValueExpr.Range().SliceBytes(src))
+		if _, isList := item.ValueExpr.(*hclsyntax.TupleConsExpr); !isList {
+			value = "[" + value + "]"
+		}
+		items = append(items, key+" = "+value)
+	}
+	return "{\n" + strings.Join(items, "\n") + "\n}", nil
 }
 
 // normalizeDurationAttribute normalizes a duration attribute to match API format (e.g., "24h" -> "24h0m0s")
