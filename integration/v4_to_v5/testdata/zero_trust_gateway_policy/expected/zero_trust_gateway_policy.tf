@@ -640,3 +640,26 @@ moved {
   from = cloudflare_teams_rule.with_dns_resolvers_nested
   to   = cloudflare_zero_trust_gateway_policy.with_dns_resolvers_nested
 }
+
+# add_headers maps each header to a string in v4 and to a list in v5
+resource "cloudflare_zero_trust_gateway_policy" "cftftest_add_headers" {
+  account_id  = var.cloudflare_account_id
+  name        = "${local.name_prefix} add_headers Policy"
+  description = "Allow policy that adds request headers"
+  action      = "allow"
+  precedence  = 2400
+  filters     = ["http"]
+  traffic     = "http.request.uri matches \".*cftftest.*\""
+
+  rule_settings = {
+    add_headers = {
+      "X-Cftftest-Team" = ["platform"]
+      "X-Cftftest-Env"  = ["test"]
+    }
+  }
+}
+
+moved {
+  from = cloudflare_teams_rule.cftftest_add_headers
+  to   = cloudflare_zero_trust_gateway_policy.cftftest_add_headers
+}

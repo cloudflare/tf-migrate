@@ -293,3 +293,60 @@ func TestV4ToV5Transformation_AlreadyV5Named(t *testing.T) {
 
 	testhelpers.RunConfigTransformTests(t, tests, migrator)
 }
+
+// v4 add_headers maps each header to a string; v5 maps it to a list.
+func TestV4ToV5Transformation_AddHeaders(t *testing.T) {
+	migrator := NewV4ToV5Migrator()
+
+	tests := []testhelpers.ConfigTestCase{
+		{
+			Name: "literal header values are wrapped in lists",
+			Input: `resource "cloudflare_zero_trust_gateway_policy" "headers" {
+  account_id = "f037e56e89293a057740de681ac9abbe"
+  name       = "Add headers"
+  action     = "allow"
+  filters    = ["http"]
+
+  rule_settings {
+    add_headers = {
+      "X-Team"    = "platform"
+      "X-Tags"    = ["a", "b"]
+      "X-Account" = var.account_name
+    }
+  }
+}`,
+			Expected: `resource "cloudflare_zero_trust_gateway_policy" "headers" {
+  account_id = "f037e56e89293a057740de681ac9abbe"
+  name       = "Add headers"
+  action     = "allow"
+  filters    = ["http"]
+
+  rule_settings = {
+    add_headers = {
+      "X-Team"    = ["platform"]
+      "X-Tags"    = ["a", "b"]
+      "X-Account" = [var.account_name]
+    }
+  }
+}`,
+		},
+	}
+
+	testhelpers.RunConfigTransformTests(t, tests, migrator)
+}
+
+// The shared config helper can't parse a for expression nested in an object,
+// so the non-literal case checks convertAddHeaders directly.
+func TestConvertAddHeadersNonLiteral(t *testing.T) {
+	f, diags := hclwrite.ParseConfig([]byte("add_headers = var.headers\n"), "test.tf", hcl.InitialPos)
+	if diags.HasErrors() {
+		t.Fatal(diags)
+	}
+	got, err := convertAddHeaders(f.Body().GetAttribute("add_headers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{ for k, v in var.headers : k => [v] }"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
