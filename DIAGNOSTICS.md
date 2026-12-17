@@ -127,7 +127,9 @@ to `null`, which replaces the application. The new application gets a new AUD,
 and every service that validates the old AUD loses access.
 
 tf-migrate doesn't read state, so it warns for every zone-scoped application.
-Before you upgrade, check the state with the v4 provider:
+Before you upgrade, check the state with the v4 provider. Use the resource type
+from your v4 configuration, `cloudflare_access_application` or
+`cloudflare_zero_trust_access_application`; the warning shows the exact command:
 
 ```sh
 terraform state show cloudflare_access_application.example

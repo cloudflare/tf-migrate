@@ -22,8 +22,9 @@ import (
 // The output matches the provider's state upgrade (MergeEnvVarsAndSecrets*):
 // environment_variables entries become { type = "plain_text", value = v },
 // secrets entries become { type = "secret_text", value = v }, a secret wins
-// over a variable with the same name, and an empty result is left out
-// (null), as in the upgraded state.
+// over a variable with the same name, and literal empty or null maps are
+// left out (null), as in the upgraded state. A variable or other expression
+// that is empty or null at plan time gives env_vars = {}.
 func convertEnvVars(body *hclwrite.Body) error {
 	sources := []struct{ attr, varType string }{
 		{"environment_variables", "plain_text"},

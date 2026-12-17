@@ -157,7 +157,7 @@ resource "cloudflare_pages_project" "with_env" {
 - `environment_variables` → `type = "plain_text"`
 - `secrets` → `type = "secret_text"`
 - A secret with the same name as a variable wins, as in the provider's state upgrade
-- Empty or `null` maps leave `env_vars` unset
+- Literal empty or `null` maps leave `env_vars` unset. A variable that is empty or `null` at plan time gives `env_vars = {}`
 - A variable or other expression becomes a `for` expression, for example
   `merge(var.envs == null ? {} : { for k, v in var.envs : k => { type = "plain_text", value = v } }, ...)`
 
