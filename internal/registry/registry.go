@@ -8,6 +8,7 @@ import (
 	iprangesdata "github.com/cloudflare/tf-migrate/internal/datasources/ip_ranges"
 	lbpoolsdata "github.com/cloudflare/tf-migrate/internal/datasources/load_balancer_pools"
 	rulesetsdata "github.com/cloudflare/tf-migrate/internal/datasources/rulesets"
+	accessapplicationdata "github.com/cloudflare/tf-migrate/internal/datasources/zero_trust_access_application"
 	identityproviderdata "github.com/cloudflare/tf-migrate/internal/datasources/zero_trust_access_identity_provider"
 	zonedata "github.com/cloudflare/tf-migrate/internal/datasources/zone"
 	zonesdata "github.com/cloudflare/tf-migrate/internal/datasources/zones"
@@ -31,6 +32,8 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/custom_ssl"
 	"github.com/cloudflare/tf-migrate/internal/resources/d1_database"
 	"github.com/cloudflare/tf-migrate/internal/resources/dns_record"
+	"github.com/cloudflare/tf-migrate/internal/resources/email_routing_rule"
+	"github.com/cloudflare/tf-migrate/internal/resources/email_routing_settings"
 	"github.com/cloudflare/tf-migrate/internal/resources/healthcheck"
 	"github.com/cloudflare/tf-migrate/internal/resources/hyperdrive_config"
 	"github.com/cloudflare/tf-migrate/internal/resources/leaked_credential_check"
@@ -61,6 +64,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/snippet_rules"
 	"github.com/cloudflare/tf-migrate/internal/resources/spectrum_application"
 	"github.com/cloudflare/tf-migrate/internal/resources/tiered_cache"
+	"github.com/cloudflare/tf-migrate/internal/resources/total_tls"
 	"github.com/cloudflare/tf-migrate/internal/resources/turnstile_widget"
 	"github.com/cloudflare/tf-migrate/internal/resources/url_normalization_settings"
 	"github.com/cloudflare/tf-migrate/internal/resources/worker_route"
@@ -113,6 +117,7 @@ func RegisterAllMigrations() {
 	lbpoolsdata.NewV4ToV5Migrator()
 	rulesetsdata.NewV4ToV5Migrator()
 	zonedata.NewV4ToV5Migrator()
+	accessapplicationdata.NewV4ToV5Migrator()
 	identityproviderdata.NewV4ToV5Migrator()
 	zonesdata.NewV4ToV5Migrator()
 
@@ -137,6 +142,8 @@ func RegisterAllMigrations() {
 	custom_hostname_fallback_origin.NewV4ToV5Migrator()
 	custom_pages.NewV4ToV5Migrator()
 	dns_record.NewV4ToV5Migrator()
+	email_routing_rule.NewV4ToV5Migrator()
+	email_routing_settings.NewV4ToV5Migrator()
 	healthcheck.NewV4ToV5Migrator()
 	hyperdrive_config.NewV4ToV5Migrator()
 	leaked_credential_check.NewV4ToV5Migrator()
@@ -169,6 +176,7 @@ func RegisterAllMigrations() {
 	snippet.NewV4ToV5Migrator()
 	snippet_rules.NewV4ToV5Migrator()
 	tiered_cache.NewV4ToV5Migrator()
+	total_tls.NewV4ToV5Migrator()
 	spectrum_application.NewV4ToV5Migrator()
 	turnstile_widget.NewV4ToV5Migrator()
 	url_normalization_settings.NewV4ToV5Migrator()

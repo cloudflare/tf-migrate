@@ -146,16 +146,18 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | **Snippets** | `cloudflare_snippet` | `cloudflare_snippet` | resource |
 | | `cloudflare_snippet_rules` | `cloudflare_snippet_rules` | resource |
 | **Spectrum** | `cloudflare_spectrum_application` | `cloudflare_spectrum_application` | resource |
+| **Total TLS** | `cloudflare_total_tls` | `cloudflare_total_tls` | resource |
 | **Turnstile** | `cloudflare_turnstile_widget` | `cloudflare_turnstile_widget` | resource |
 | **URL Normalization** | `cloudflare_url_normalization_settings` | `cloudflare_url_normalization_settings` | resource |
 | **Workers** | `cloudflare_worker_script` / `cloudflare_workers_script` | `cloudflare_workers_script` | resource |
 | | `cloudflare_worker_route` / `cloudflare_workers_route` | `cloudflare_workers_route` | resource |
-| | `cloudflare_worker_domain` | `cloudflare_workers_custom_domain` | resource |
+| | `cloudflare_worker_domain` / `cloudflare_workers_domain` | `cloudflare_workers_custom_domain` | resource |
 | | `cloudflare_workers_kv` | `cloudflare_workers_kv` | resource |
 | | `cloudflare_workers_kv_namespace` | `cloudflare_workers_kv_namespace` | resource |
 | | `cloudflare_workers_for_platforms_namespace` / `cloudflare_workers_for_platforms_dispatch_namespace` | `cloudflare_workers_for_platforms_dispatch_namespace` | resource |
 | | `cloudflare_worker_secret` / `cloudflare_workers_secret` | merged into `cloudflare_workers_script` | resource ⚠ |
 | **Zero Trust** | `cloudflare_access_application` / `cloudflare_zero_trust_access_application` | `cloudflare_zero_trust_access_application` | resource |
+| | `data.cloudflare_access_application` / `data.cloudflare_zero_trust_access_application` | `data.cloudflare_zero_trust_access_application` | data source |
 | | `cloudflare_access_group` / `cloudflare_zero_trust_access_group` | `cloudflare_zero_trust_access_group` | resource ⚠ |
 | | `cloudflare_access_identity_provider` / `cloudflare_zero_trust_access_identity_provider` | `cloudflare_zero_trust_access_identity_provider` | resource |
 | | `cloudflare_access_mutual_tls_certificate` / `cloudflare_zero_trust_access_mtls_certificate` | `cloudflare_zero_trust_access_mtls_certificate` | resource |
@@ -192,7 +194,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 
 ### Resource Support by Provider Version
 
-Every resource above has been live-tested end-to-end (apply v4 config → migrate → apply v5 config → verify stable state, against real Cloudflare infrastructure) against each validated target version in [Supported Migration Paths](#supported-migration-paths). The table below shows per-resource, per-version results — ✅ means confirmed clean with no unexpected drift; ❌ means migration fails or produces unresolved drift at that version; N/A means the resource requires infrastructure no test environment has and was excluded from testing entirely.
+Every resource above has been live-tested end-to-end (apply v4 config → migrate → apply v5 config → verify stable state, against real Cloudflare infrastructure) against each validated target version in [Supported Migration Paths](#supported-migration-paths). The table below shows per-resource, per-version results — ✅ means confirmed clean with no unexpected drift; ❌ means migration fails or produces unresolved drift at that version; N/A means the resource requires infrastructure no test environment has and was excluded from testing entirely. `cloudflare_total_tls` hasn't had its end-to-end run yet: its config migration is a no-op, and its state upgrade was checked with `plan -refresh=false` against v5.19.1 through v5.30.0, so it isn't in the per-version table until the e2e run confirms it.
 
 **This grid reflects migrating from Cloudflare Provider v4.52.8 or v4.52.9** (the current latest v4 release). If you're specifically pinned to **v4.52.5, v4.52.6, or v4.52.7**, `cloudflare_ruleset`'s row below is more pessimistic than your real result — see footnote 5 for the confirmed, better outcome for that source range. Every other row is identical regardless of which v4.52.x version you start from.
 
@@ -260,7 +262,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 | **URL Normalization** | `cloudflare_url_normalization_settings` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Workers** | `cloudflare_workers_script` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_route` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | `cloudflare_workers_custom_domain` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| | `cloudflare_workers_custom_domain`¹³ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_kv` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_kv_namespace` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_for_platforms_dispatch_namespace` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -303,6 +305,7 @@ Every resource above has been live-tested end-to-end (apply v4 config → migrat
 6. `service_mode_v2` schema gained new fields at v5.23.0; upgrading state written by earlier providers fails. Not yet root-caused upstream. Passes at v5.29.0 and later.
 7. Before v5.30.0 the provider can't upgrade v4 state for an address map with `ips` and plans a replacement when `ips` or `memberships` change ([provider #7299](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299)); v5.30.0 upgrades the state and updates both in place. Excluded from the matrix before v5.30.0. The e2e fixture is an address map with no IPs or memberships. See [`internal/resources/address_map/README.md`](internal/resources/address_map/README.md).
 10. No released provider can upgrade v4 Cloud Connector rules state: v4 writes schema version 1, and v5 only has an upgrader for version 0, so the plan fails with "Terraform was expecting an implementation for version 1 upgrade." tf-migrate migrates the config, but the apply fails until the provider ships a state upgrader. Confirmed by planning hand-written v4 state without refresh against every version in this grid and v5.19.0; excluded from the matrix. See [`internal/resources/cloud_connector_rules/README.md`](internal/resources/cloud_connector_rules/README.md).
+13. ✅ covers configs written with `cloudflare_worker_domain`. tf-migrate also migrates the plural v4 alias `cloudflare_workers_domain` and writes a `moved {}` block for it, but no released v5 provider, up to and including v5.30.0, can move state from that name: the resource's `MoveState` only accepts `cloudflare_worker_domain`, so plan fails on the alias's `moved {}` block until the provider accepts both names. This comes from reading the provider source, not from a live run.
 
 </details>
 

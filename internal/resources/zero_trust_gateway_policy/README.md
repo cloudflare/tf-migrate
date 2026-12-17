@@ -11,6 +11,7 @@ This guide explains how `cloudflare_teams_rule` resources migrate to `cloudflare
 | **11 nested blocks** | Blocks | Attribute objects | Massive nesting change |
 | `block_page_reason` | Field name | `block_reason` | Renamed |
 | `notification_settings.message` | Field name | `notification_settings.msg` | Renamed |
+| `add_headers` | Map of strings | Map of lists of strings | Each value wrapped in a list |
 | `l4override.port` | Int | Int64 (float64) | Type conversion |
 | `dns_resolvers.*.port` | Int | Int64 (float64) | Type conversion (arrays) |
 | Duration fields | `"24h0m0s"` | `"24h"` | Format normalized |
