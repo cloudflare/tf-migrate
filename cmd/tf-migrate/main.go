@@ -305,10 +305,23 @@ func runMigration(log hclog.Logger, cfg config) error {
 		return runFullMigration(log, cfg)
 	}
 
+	// App-scoped Access policies record their IDs (an extra v4 apply) before
+	// anything is removed from state.
+	done, toFreeze, err := runAccessPolicyRecordStep(log, cfg)
+	if err != nil {
+		return fmt.Errorf("access policy record step: %w", err)
+	}
+	if done {
+		return nil
+	}
+
 	// Check whether phase 1 has already run by looking for commented-out
 	// resource blocks with the tf-migrate phase-1 marker in the files.
+	// Policies that step 2 must still remove from state (toFreeze) go
+	// through phase 1 first: comments from an earlier phase 1 do not mean
+	// that these policies are out of state.
 	commentedFiles := findFilesWithPhaseOneComments(cfg)
-	if len(commentedFiles) > 0 {
+	if len(commentedFiles) > 0 && len(toFreeze) == 0 {
 		// Phase 1 already ran — ask the user whether the apply succeeded.
 		confirmed, promptErr := confirmPhaseOneApplied(cfg)
 		if promptErr != nil {
@@ -332,16 +345,6 @@ func runMigration(log hclog.Logger, cfg config) error {
 		fmt.Println()
 		fmt.Println("No problem. Once the apply completes successfully, re-run tf-migrate:")
 		fmt.Printf("  tf-migrate migrate --config-dir %s\n", cfg.configDir)
-		return nil
-	}
-
-	// App-scoped Access policies record their IDs (an extra v4 apply) before
-	// anything is removed from state.
-	done, toFreeze, err := runAccessPolicyRecordStep(log, cfg)
-	if err != nil {
-		return fmt.Errorf("access policy record step: %w", err)
-	}
-	if done {
 		return nil
 	}
 

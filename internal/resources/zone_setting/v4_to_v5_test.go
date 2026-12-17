@@ -517,6 +517,83 @@ removed {
 
 		testhelpers.RunConfigTransformTests(t, tests, migrator)
 	})
+
+	t.Run("ForEachResource", func(t *testing.T) {
+		// A for_each import block must address one instance: to = <resource>[each.key].
+		tests := []testhelpers.ConfigTestCase{
+			{
+				Name: "for_each_import_to_is_indexed",
+				Input: `resource "cloudflare_zone_settings_override" "zones" {
+  for_each = data.cloudflare_zone.zones
+  zone_id  = each.value.id
+
+  settings {
+    zero_rtt = "on"
+    minify {
+      css = "on"
+    }
+  }
+}`,
+				Expected: `resource "cloudflare_zone_setting" "zones_zero_rtt" {
+  for_each   = data.cloudflare_zone.zones
+  zone_id    = each.value.id
+  setting_id = "0rtt"
+  value      = "on"
+}
+import {
+  to       = cloudflare_zone_setting.zones_zero_rtt[each.key]
+  id       = "${each.value.id}/0rtt"
+  for_each = data.cloudflare_zone.zones
+}
+resource "cloudflare_zone_setting" "zones_minify" {
+  for_each   = data.cloudflare_zone.zones
+  zone_id    = each.value.id
+  setting_id = "minify"
+  value = {
+    css = "on"
+  }
+}
+import {
+  to       = cloudflare_zone_setting.zones_minify[each.key]
+  id       = "${each.value.id}/minify"
+  for_each = data.cloudflare_zone.zones
+}
+removed {
+  from = cloudflare_zone_settings_override.zones
+  lifecycle {
+    destroy = false
+  }
+}`,
+			},
+			{
+				Name: "no_for_each_import_to_is_not_indexed",
+				Input: `resource "cloudflare_zone_settings_override" "zone" {
+  zone_id = var.zone_id
+
+  settings {
+    http3 = "on"
+  }
+}`,
+				Expected: `resource "cloudflare_zone_setting" "zone_http3" {
+  zone_id    = var.zone_id
+  setting_id = "http3"
+  value      = "on"
+}
+import {
+  to = cloudflare_zone_setting.zone_http3
+  id = "${var.zone_id}/http3"
+}
+removed {
+  from = cloudflare_zone_settings_override.zone
+  lifecycle {
+    destroy = false
+  }
+}`,
+			},
+		}
+
+		testhelpers.RunConfigTransformTests(t, tests, migrator)
+	})
 }
 
 func TestMigratorInterface(t *testing.T) {

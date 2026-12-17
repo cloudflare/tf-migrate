@@ -754,6 +754,15 @@ func (m *V4ToV5Migrator) copyIterationMetaArguments(importBlock *hclwrite.Block,
 	if meta.forEach != nil {
 		tokens := meta.forEach.Expr().BuildTokens(nil)
 		body.SetAttributeRaw("for_each", tokens)
+		// A for_each import must address one instance of the for_each resource.
+		to := body.GetAttribute("to").Expr().BuildTokens(nil)
+		body.SetAttributeRaw("to", append(to,
+			&hclwrite.Token{Type: hclsyntax.TokenOBrack, Bytes: []byte("[")},
+			&hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("each")},
+			&hclwrite.Token{Type: hclsyntax.TokenDot, Bytes: []byte(".")},
+			&hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("key")},
+			&hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte("]")},
+		))
 	}
 }
 
