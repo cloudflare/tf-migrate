@@ -738,11 +738,12 @@ func (m *V4ToV5Migrator) transformForExpression(forExpr, selectorName, innerFiel
 		return m.transformForExpressionRegex(forExpr, selectorName, innerFieldName)
 	}
 
-	// Extract the variable name, collection, and value expression
-	varName := forExprParsed.KeyVar
-	if varName == "" {
-		varName = forExprParsed.ValVar
+	// This rewrite keeps one iterator variable and no condition, so refuse rather
+	// than silently drop a key variable or an if clause
+	if forExprParsed.KeyVar != "" || forExprParsed.CondExpr != nil || forExprParsed.KeyExpr != nil {
+		return manualForExpressionWarning(selectorName, forExpr)
 	}
+	varName := forExprParsed.ValVar
 
 	// Get the collection expression as string
 	collectionBytes := forExprParsed.CollExpr.Range().SliceBytes([]byte(testCode))
@@ -770,11 +771,10 @@ func (m *V4ToV5Migrator) transformForExpressionRegex(forExpr, selectorName, inne
 	pattern := regexp.MustCompile(`for\s+(\w+)\s+in\s+(.+?)\s*:\s*(.+)`)
 	matches := pattern.FindStringSubmatch(forExpr)
 
-	if len(matches) < 4 {
-		// If we can't parse it, return a comment indicating manual migration needed
-		return fmt.Sprintf(`# MIGRATION WARNING: Complex for expression detected
-    # Original: %s = [%s]
-    # Please manually migrate this expression`, selectorName, forExpr)
+	// Two iterator variables, an if clause, or an object for expression would be
+	// dropped by this pattern, so ask for a manual migration instead
+	if len(matches) < 4 || forExprUnsupportedPattern.MatchString(forExpr) {
+		return manualForExpressionWarning(selectorName, forExpr)
 	}
 
 	varName := matches[1]
@@ -789,6 +789,19 @@ func (m *V4ToV5Migrator) transformForExpressionRegex(forExpr, selectorName, inne
   }]`, varName, collection, selectorName, innerFieldName, value)
 
 	return v5ForExpr
+}
+
+// forExprUnsupportedPattern matches for expression text the legacy rewrite can't
+// carry over: a key and value iterator pair, an if clause, or a => object form.
+// shortcut: it also matches " if " inside a string literal, which only causes a
+// needless manual migration warning
+var forExprUnsupportedPattern = regexp.MustCompile(`for\s+\w+\s*,|\sif\s|=>`)
+
+// manualForExpressionWarning returns a comment asking for a manual migration of a for expression
+func manualForExpressionWarning(selectorName, forExpr string) string {
+	return fmt.Sprintf(`# MIGRATION WARNING: Complex for expression detected
+    # Original: %s = [%s]
+    # Please manually migrate this expression`, selectorName, forExpr)
 }
 
 func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite.Block) (*transform.TransformResult, error) {
@@ -1043,7 +1056,8 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 
 	// Check if the value is a for expression (directly, not wrapped in tuple)
 	forExpr, ok := item.ValueExpr.(*hclsyntax.ForExpr)
-	if !ok {
+	if !ok || forExpr.KeyExpr != nil {
+		// Object for expressions don't produce a selector list; leave them as-is
 		return ""
 	}
 
@@ -1053,10 +1067,10 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 		return ""
 	}
 
-	// Extract components from the for expression
+	// Extract components from the for expression, keeping both iterator variables
 	varName := forExpr.ValVar
-	if varName == "" {
-		varName = forExpr.KeyVar
+	if forExpr.KeyVar != "" {
+		varName = forExpr.KeyVar + ", " + varName
 	}
 
 	// Get the collection expression as string from the source
@@ -1067,13 +1081,19 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 	valueBytes := forExpr.ValExpr.Range().SliceBytes([]byte(src))
 	valueStr := string(valueBytes)
 
+	// Keep the if clause so filtered entries stay filtered
+	condStr := ""
+	if forExpr.CondExpr != nil {
+		condStr = " if " + string(forExpr.CondExpr.Range().SliceBytes([]byte(src)))
+	}
+
 	// Build the transformed for expression
-	// [for VAR in COLLECTION : { selector = { field = VALUE } }]
+	// [for VAR in COLLECTION : { selector = { field = VALUE } } if COND]
 	return fmt.Sprintf(`[for %s in %s : {
 %s = {
 %s = %s
 }
-}]`, varName, collectionStr, selectorName, innerFieldName, valueStr)
+}%s]`, varName, collectionStr, selectorName, innerFieldName, valueStr, condStr)
 }
 
 // getSelectorInnerFieldName returns the inner field name for a selector type
