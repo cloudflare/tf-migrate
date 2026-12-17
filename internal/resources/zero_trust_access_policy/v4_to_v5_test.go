@@ -1128,6 +1128,93 @@ moved {
   to   = cloudflare_zero_trust_access_policy.test
 }`,
 		},
+		{
+			Name: "for expression with key variable and if clause keeps both",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [
+      for email, expires in local.temporary_emails : email
+      if timecmp(expires, plantimestamp()) > 0
+    ]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for email, expires in local.temporary_emails : email if timecmp(expires, plantimestamp()) > 0] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "for expression with if clause alongside a static selector",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    everyone = true
+  }
+
+  require {
+    email = [for e in var.emails : lower(e) if e != "" && !startswith(e, "test")]
+    geo   = ["US"]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [{ everyone = {} }]
+  require = concat([for v in [for e in var.emails : lower(e) if e != "" && !startswith(e, "test")] : { email = { email = v } }], [{ geo = { country_code = "US" } }])
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "for expression without if clause",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for e in var.emails : e]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for e in var.emails : e] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
 	}
 
 	testhelpers.RunConfigTransformTests(t, tests, migrator)

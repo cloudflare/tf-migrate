@@ -1251,10 +1251,18 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte(")")})
 
 	case *hclsyntax.ForExpr:
-		// Handle for expressions: [for v in expr : body]
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOBrack, Bytes: []byte("[")})
+		// Handle for expressions: [for k, v in expr : body if cond] and {for k, v in expr : key => body... if cond}
+		open, closing := "[", "]"
+		if e.KeyExpr != nil {
+			open, closing = "{", "}"
+		}
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOBrack, Bytes: []byte(open)})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("for")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
+		if e.KeyVar != "" {
+			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(e.KeyVar)})
+			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComma, Bytes: []byte(", ")})
+		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(e.ValVar)})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("in")})
@@ -1263,8 +1271,45 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenColon, Bytes: []byte(":")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
+		if e.KeyExpr != nil {
+			tokens = append(tokens, m.buildExprTokens(e.KeyExpr)...)
+			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenFatArrow, Bytes: []byte(" => ")})
+		}
 		tokens = append(tokens, m.buildExprTokens(e.ValExpr)...)
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte("]")})
+		if e.Group {
+			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenEllipsis, Bytes: []byte("...")})
+		}
+		if e.CondExpr != nil {
+			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" if ")})
+			tokens = append(tokens, m.buildExprTokens(e.CondExpr)...)
+		}
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte(closing)})
+
+	case *hclsyntax.BinaryOpExpr:
+		// Operators appear in for expression if clauses, e.g. timecmp(expires, plantimestamp()) > 0
+		tokens = append(tokens, m.buildExprTokens(e.LHS)...)
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" " + binaryOperators[e.Op] + " ")})
+		tokens = append(tokens, m.buildExprTokens(e.RHS)...)
+
+	case *hclsyntax.UnaryOpExpr:
+		op := "!"
+		if e.Op == hclsyntax.OpNegate {
+			op = "-"
+		}
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(op)})
+		tokens = append(tokens, m.buildExprTokens(e.Val)...)
+
+	case *hclsyntax.ParenthesesExpr:
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOParen, Bytes: []byte("(")})
+		tokens = append(tokens, m.buildExprTokens(e.Expression)...)
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte(")")})
+
+	case *hclsyntax.ConditionalExpr:
+		tokens = append(tokens, m.buildExprTokens(e.Condition)...)
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenQuestion, Bytes: []byte(" ? ")})
+		tokens = append(tokens, m.buildExprTokens(e.TrueResult)...)
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenColon, Bytes: []byte(" : ")})
+		tokens = append(tokens, m.buildExprTokens(e.FalseResult)...)
 
 	default:
 		// Fallback: try to serialize using the source range bytes from the original file
@@ -1273,6 +1318,23 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 	}
 
 	return tokens
+}
+
+// binaryOperators maps HCL binary operations back to their source syntax
+var binaryOperators = map[*hclsyntax.Operation]string{
+	hclsyntax.OpLogicalOr:          "||",
+	hclsyntax.OpLogicalAnd:         "&&",
+	hclsyntax.OpEqual:              "==",
+	hclsyntax.OpNotEqual:           "!=",
+	hclsyntax.OpGreaterThan:        ">",
+	hclsyntax.OpGreaterThanOrEqual: ">=",
+	hclsyntax.OpLessThan:           "<",
+	hclsyntax.OpLessThanOrEqual:    "<=",
+	hclsyntax.OpAdd:                "+",
+	hclsyntax.OpSubtract:           "-",
+	hclsyntax.OpMultiply:           "*",
+	hclsyntax.OpDivide:             "/",
+	hclsyntax.OpModulo:             "%",
 }
 
 // normalizeIP adds /32 suffix to single IP addresses without CIDR notation
