@@ -2,10 +2,13 @@ package workers_custom_domain
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cloudflare/tf-migrate/internal/testhelpers"
 	"github.com/cloudflare/tf-migrate/internal/transform"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclwrite"
 )
 
 func TestV4ToV5ConfigTransformation(t *testing.T) {
@@ -84,7 +87,7 @@ moved {
 }
 
 func TestCanHandleBothV4Names(t *testing.T) {
-	m := NewV4ToV5Migrator()
+	m := &V4ToV5Migrator{}
 	for _, name := range []string{"cloudflare_worker_domain", "cloudflare_workers_domain"} {
 		if !m.CanHandle(name) {
 			t.Errorf("CanHandle(%q) = false", name)
@@ -106,5 +109,48 @@ func TestResourceRenameCoversBothV4Names(t *testing.T) {
 		if !slices.Contains(oldTypes, name) {
 			t.Errorf("old types %v missing %q", oldTypes, name)
 		}
+	}
+}
+
+// The v5 provider can't move state from the plural alias, so only the alias
+// gets a warning.
+func TestAliasMovedBlockWarning(t *testing.T) {
+	for _, tt := range []struct {
+		resourceType string
+		wantWarning  bool
+	}{
+		{"cloudflare_worker_domain", false},
+		{"cloudflare_workers_domain", true},
+	} {
+		t.Run(tt.resourceType, func(t *testing.T) {
+			file, diags := hclwrite.ParseConfig([]byte(`resource "`+tt.resourceType+`" "d" {
+  account_id = "f037e56e89293a057740de681ac9abbe"
+  hostname   = "app.example.com"
+  service    = "my-worker"
+  zone_id    = "023e105f4ecef8ad9ca31a8372d0c353"
+}`), "main.tf", hcl.InitialPos)
+			if diags.HasErrors() {
+				t.Fatal(diags)
+			}
+			ctx := &transform.Context{}
+			if _, err := (&V4ToV5Migrator{}).TransformConfig(ctx, file.Body().Blocks()[0]); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.wantWarning {
+				if len(ctx.Diagnostics) != 0 {
+					t.Fatalf("expected no diagnostics, got %+v", ctx.Diagnostics)
+				}
+				return
+			}
+			if len(ctx.Diagnostics) != 1 || ctx.Diagnostics[0].Severity != hcl.DiagWarning {
+				t.Fatalf("expected one warning, got %+v", ctx.Diagnostics)
+			}
+			d := ctx.Diagnostics[0]
+			for _, want := range []string{"cloudflare_workers_custom_domain.d", "from = cloudflare_workers_domain.d", `id = "<account_id>/<domain_id>"`} {
+				if !strings.Contains(d.Summary+d.Detail, want) {
+					t.Errorf("warning missing %q:\n%s\n%s", want, d.Summary, d.Detail)
+				}
+			}
+		})
 	}
 }

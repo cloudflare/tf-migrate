@@ -1,6 +1,9 @@
 package zero_trust_access_application
 
 import (
+	"fmt"
+
+	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/zclconf/go-cty/cty"
 
@@ -78,6 +81,20 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 	if len(fields) > 0 {
 		fields["exact"] = hclwrite.TokensForValue(cty.True)
 		tfhcl.CreateNestedAttributeFromFields(body, "filter", fields)
+
+		name := ""
+		if labels := block.Labels(); len(labels) >= 2 {
+			name = labels[1]
+		}
+		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+			Severity: transform.DiagInfo,
+			Summary: fmt.Sprintf("Lookup must match exactly one application: data.%s.%s",
+				v5Type, name),
+			Detail: "v4 used the first Access application that matched the name or domain. " +
+				"v5 fails at plan time unless exactly one application matches the filter. " +
+				"If several applications share this name or domain, look the application up " +
+				"with app_id instead.",
+		})
 	}
 
 	return &transform.TransformResult{Blocks: []*hclwrite.Block{block}}, nil

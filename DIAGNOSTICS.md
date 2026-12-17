@@ -147,9 +147,11 @@ Routing must stay disabled, remove the resource from the configuration.
 v5 replaces the `matcher` and `action` blocks with the `matchers` and `actions`
 list attributes. tf-migrate converts one dynamic block of each type to a `for`
 expression. It leaves a dynamic block in place when the block has no `for_each`
-or `content`, when its `content` has nested blocks, or when the rule has other
-blocks of the same type. The configuration does not validate until you rewrite
-the block by hand:
+or `content`, when its `content` has nested blocks, when the rule also has
+static blocks of the same type (those stay too), or when the rule has more than
+one dynamic block of the same type (the first is converted). The warning names
+the reason. The configuration does not validate until you rewrite the blocks by
+hand:
 
 ```hcl
 matchers = [for k, v in <for_each> : {
@@ -158,6 +160,50 @@ matchers = [for k, v in <for_each> : {
   value = v.value
 }]
 ```
+
+## Action required: replace the moved block for cloudflare_workers_custom_domain
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_workers_domain`
+
+v4 accepted `cloudflare_workers_domain` as a second name for
+`cloudflare_worker_domain`. tf-migrate renames both to
+`cloudflare_workers_custom_domain` and writes a `moved` block, but Cloudflare
+provider versions up to and including v5.30.0 can only move state from
+`cloudflare_worker_domain`. `terraform plan` fails on the `moved` block from the
+plural name. Replace that `moved` block with a `removed` block and an `import`
+block:
+
+```hcl
+removed {
+  from = cloudflare_workers_domain.example
+  lifecycle {
+    destroy = false
+  }
+}
+
+import {
+  to = cloudflare_workers_custom_domain.example
+  id = "<account_id>/<domain_id>"
+}
+```
+
+The domain ID is the `id` attribute of the v4 resource. Run
+`terraform state show cloudflare_workers_domain.example` with the v4 provider to
+read it.
+
+## Lookup must match exactly one application
+
+**Severity:** Info (shown with `--verbose`)
+
+**Data source:** `cloudflare_access_application`, `cloudflare_zero_trust_access_application`
+
+tf-migrate moves the v4 `name` or `domain` lookup into the v5 `filter`, with
+`exact = true`. v4 used the first Access application that matched. v5 fails at
+plan time unless exactly one application matches. Application names don't have
+to be unique, so if several applications share the name or domain, look the
+application up with `app_id` instead.
 
 ## Migrated a shared file outside the config directory
 
