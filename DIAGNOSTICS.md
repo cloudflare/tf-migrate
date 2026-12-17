@@ -112,6 +112,40 @@ before you plan:
 policies = [for i, id in <expression> : { id = id, precedence = i + 1 }]
 ```
 
+## Action required: check account_id in state for cloudflare_zero_trust_access_application
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_access_application`, `cloudflare_zero_trust_access_application`
+
+The application's configuration sets `zone_id` but not `account_id`. v4 import
+IDs have the form `<account_id>/<app_id>`, and v4 computes `account_id`, so an
+imported application can have `account_id` in state while its configuration
+names only a zone. v4 then managed it at the account level. The v5 state
+upgrade keeps `account_id`, and a configuration without it plans `account_id`
+to `null`, which replaces the application. The new application gets a new AUD,
+and every service that validates the old AUD loses access.
+
+tf-migrate doesn't read state, so it warns for every zone-scoped application.
+Before you upgrade, check the state with the v4 provider:
+
+```sh
+terraform state show cloudflare_access_application.example
+```
+
+If the output has `account_id`, add it next to `zone_id`:
+
+```hcl
+resource "cloudflare_zero_trust_access_application" "example" {
+  account_id = "<account_id from state>"
+  zone_id    = "<zone_id>"
+  # ...
+}
+```
+
+The plan then updates the application in place. If the state has no
+`account_id`, no change is needed.
+
 ## Action required: could not resolve type on cloudflare_authenticated_origin_pulls_certificate
 
 **Severity:** Warning
