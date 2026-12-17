@@ -137,6 +137,39 @@ tf-migrate cannot tell which one applies, so it migrates the certificate as
 per-zone. If it is per-hostname, rename the resource, add the `moved` block from
 the warning, and update every reference to the new type.
 
+## Action required: cloudflare_email_routing_settings enables Email Routing
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_email_routing_settings`
+
+The v4 configuration set `enabled` to a value other than the literal `true`,
+for example `enabled = false` or `enabled = var.email_routing`. In v5, `enabled`
+is read-only, so tf-migrate removes it. Creating the resource enables Email
+Routing for the zone, and destroying it disables Email Routing. If Email
+Routing must stay disabled, remove the resource from the configuration.
+
+## Dynamic block not migrated on cloudflare_email_routing_rule
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_email_routing_rule`, `cloudflare_email_routing_catch_all`
+
+v5 replaces the `matcher` and `action` blocks with the `matchers` and `actions`
+list attributes. tf-migrate converts one dynamic block of each type to a `for`
+expression. It leaves a dynamic block in place when the block has no `for_each`
+or `content`, when its `content` has nested blocks, or when the rule has other
+blocks of the same type. The configuration does not validate until you rewrite
+the block by hand:
+
+```hcl
+matchers = [for k, v in <for_each> : {
+  type  = v.type
+  field = v.field
+  value = v.value
+}]
+```
+
 ## Migrated a shared file outside the config directory
 
 **Severity:** Warning

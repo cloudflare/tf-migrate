@@ -25,3 +25,12 @@ resource "cloudflare_worker_domain" "example" {
   zone_id     = var.cloudflare_zone_id
   environment = "production"
 }
+
+# Plural v4 alias of cloudflare_worker_domain: renamed in v5 with a moved block
+resource "cloudflare_workers_domain" "cftftest_alias" {
+  account_id  = var.cloudflare_account_id
+  hostname    = "app.${var.cloudflare_domain}"
+  service     = local.workers_service_name
+  zone_id     = var.cloudflare_zone_id
+  environment = "production"
+}
