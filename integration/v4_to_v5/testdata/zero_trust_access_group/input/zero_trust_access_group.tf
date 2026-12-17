@@ -336,6 +336,23 @@ resource "cloudflare_access_group" "okta_list_name" {
   }
 }
 
+# Pattern 28: Filtered for expressions keep both iterator variables and the if clause
+resource "cloudflare_access_group" "cftftest_filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Filtered For Group"
+
+  include {
+    email = [
+      for email, expires in { "user3@example.com" = "2099-01-01T00:00:00Z" } : email
+      if timecmp(expires, plantimestamp()) > 0
+    ]
+  }
+
+  require {
+    email = [for e in ["user4@example.com", ""] : e if e != ""]
+  }
+}
+
 # Pattern 23: Already-renamed v4 resource (exercises UpgradeState path, not MoveState)
 # When the v4 config already uses cloudflare_zero_trust_access_group (the newer v4 name),
 # tf-migrate does NOT generate a moved {} block. During v5 apply, Terraform triggers

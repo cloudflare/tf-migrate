@@ -701,3 +701,26 @@ moved {
   from = cloudflare_access_group.okta_list_name
   to   = cloudflare_zero_trust_access_group.okta_list_name
 }
+
+# Pattern 28: Filtered for expressions keep both iterator variables and the if clause
+resource "cloudflare_zero_trust_access_group" "cftftest_filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Filtered For Group"
+
+
+  include = [for email, expires in { "user3@example.com" = "2099-01-01T00:00:00Z" } : {
+    email = {
+      email = email
+    }
+  } if timecmp(expires, plantimestamp()) > 0]
+  require = [for e in ["user4@example.com", ""] : {
+    email = {
+      email = e
+    }
+  } if e != ""]
+}
+
+moved {
+  from = cloudflare_access_group.cftftest_filtered_for
+  to   = cloudflare_zero_trust_access_group.cftftest_filtered_for
+}

@@ -1043,7 +1043,8 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 
 	// Check if the value is a for expression (directly, not wrapped in tuple)
 	forExpr, ok := item.ValueExpr.(*hclsyntax.ForExpr)
-	if !ok {
+	if !ok || forExpr.KeyExpr != nil {
+		// Object for expressions don't produce a selector list; leave them as-is
 		return ""
 	}
 
@@ -1053,10 +1054,10 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 		return ""
 	}
 
-	// Extract components from the for expression
+	// Extract components from the for expression, keeping both iterator variables
 	varName := forExpr.ValVar
-	if varName == "" {
-		varName = forExpr.KeyVar
+	if forExpr.KeyVar != "" {
+		varName = forExpr.KeyVar + ", " + varName
 	}
 
 	// Get the collection expression as string from the source
@@ -1067,13 +1068,19 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 	valueBytes := forExpr.ValExpr.Range().SliceBytes([]byte(src))
 	valueStr := string(valueBytes)
 
+	// Keep the if clause so filtered entries stay filtered
+	condStr := ""
+	if forExpr.CondExpr != nil {
+		condStr = " if " + string(forExpr.CondExpr.Range().SliceBytes([]byte(src)))
+	}
+
 	// Build the transformed for expression
-	// [for VAR in COLLECTION : { selector = { field = VALUE } }]
+	// [for VAR in COLLECTION : { selector = { field = VALUE } } if COND]
 	return fmt.Sprintf(`[for %s in %s : {
 %s = {
 %s = %s
 }
-}]`, varName, collectionStr, selectorName, innerFieldName, valueStr)
+}%s]`, varName, collectionStr, selectorName, innerFieldName, valueStr, condStr)
 }
 
 // getSelectorInnerFieldName returns the inner field name for a selector type
