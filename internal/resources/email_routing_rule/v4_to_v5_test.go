@@ -280,6 +280,7 @@ func TestV4ToV5Transformation(t *testing.T) {
 			name    string
 			actions string
 			kept    string
+			reason  string
 		}{
 			{
 				name: "mixed with a static block",
@@ -293,7 +294,8 @@ func TestV4ToV5Transformation(t *testing.T) {
       value = [action.value]
     }
   }`,
-				kept: "action {",
+				kept:   "action {",
+				reason: `static "action" blocks, which were left in place too`,
 			},
 			{
 				name: "second dynamic block",
@@ -311,14 +313,16 @@ func TestV4ToV5Transformation(t *testing.T) {
       value = [action.value]
     }
   }`,
-				kept: "var.destinations",
+				kept:   "var.destinations",
+				reason: `more than one dynamic "action" block`,
 			},
 			{
 				name: "no content block",
 				actions: `  dynamic "action" {
     for_each = var.destinations
   }`,
-				kept: "var.destinations",
+				kept:   "var.destinations",
+				reason: "the dynamic block has no content block",
 			},
 		}
 
@@ -345,6 +349,7 @@ func TestV4ToV5Transformation(t *testing.T) {
 				assert.Equal(t, hcl.DiagWarning, ctx.Diagnostics[0].Severity)
 				assert.Contains(t, ctx.Diagnostics[0].Summary, "cloudflare_email_routing_rule.example")
 				assert.Contains(t, ctx.Diagnostics[0].Detail, `"action"`)
+				assert.Contains(t, ctx.Diagnostics[0].Detail, tt.reason)
 
 				output := string(file.Bytes())
 				assert.Contains(t, output, "matchers = [")

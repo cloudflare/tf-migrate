@@ -46,6 +46,9 @@ resource "cloudflare_email_routing_rule" "cftftest_map" {
 
   zone_id = var.cloudflare_zone_id
   name    = "${local.name_prefix}-${each.key}"
+  # v4 declares enabled as optional but not computed, so leaving it out fails
+  # the v4 apply with "inconsistent result": the API returns true.
+  enabled = true
 
   matcher {
     type  = "literal"
