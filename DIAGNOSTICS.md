@@ -54,6 +54,17 @@ replacement, which issues a new CA public key and breaks SSH for every host
 that trusts the old one. Target v5.22.0 or later, and check that the plan
 shows no replacement for this resource before you apply.
 
+## Review changed attribute reference: cloudflare_workers_cron_trigger
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_workers_cron_trigger`
+
+v5 `schedules` entries are `{ cron }` objects instead of strings. Expressions
+that read `.schedules` as a list of cron strings need `.cron`, for example
+`[for s in <resource>.schedules : s.cron]`. Consumers that only count the
+entries can stay as they are.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning
