@@ -26,7 +26,9 @@ func migrate(t *testing.T, input string) string {
 			out.Body().AppendBlock(nb)
 		}
 	}
-	assert.Empty(t, ctx.Diagnostics)
+	for _, d := range ctx.Diagnostics {
+		assert.Equal(t, transform.DiagInfo, d.Severity, d.Summary)
+	}
 	return strings.TrimSpace(string(hclwrite.Format(out.Bytes())))
 }
 
@@ -117,4 +119,36 @@ func TestCanHandleAndRename(t *testing.T) {
 	from, to := m.(transform.ResourceRenamer).GetResourceRename()
 	assert.Equal(t, []string{"data.cloudflare_access_application", "data.cloudflare_zero_trust_access_application"}, from)
 	assert.Equal(t, "data.cloudflare_zero_trust_access_application", to)
+}
+
+// v5 fails unless exactly one application matches, so converted lookups get an
+// info diagnostic. Lookups by app_id or an existing filter don't.
+func TestLookupDiagnostic(t *testing.T) {
+	for _, tt := range []struct {
+		name, input string
+		want        int
+	}{
+		{"lookup by name", `data "cloudflare_access_application" "app" {
+  account_id = var.account_id
+  name       = "My App"
+}`, 1},
+		{"lookup by app_id", `data "cloudflare_zero_trust_access_application" "app" {
+  account_id = var.account_id
+  app_id     = var.app_id
+}`, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			file, diags := hclwrite.ParseConfig([]byte(tt.input), "test.tf", hcl.InitialPos)
+			require.False(t, diags.HasErrors())
+			ctx := &transform.Context{Filename: "test.tf", CFGFile: file}
+			_, err := NewV4ToV5Migrator().TransformConfig(ctx, file.Body().Blocks()[0])
+			require.NoError(t, err)
+			require.Len(t, ctx.Diagnostics, tt.want)
+			if tt.want == 1 {
+				assert.Equal(t, transform.DiagInfo, ctx.Diagnostics[0].Severity)
+				assert.Contains(t, ctx.Diagnostics[0].Summary, "data.cloudflare_zero_trust_access_application.app")
+				assert.Contains(t, ctx.Diagnostics[0].Detail, "app_id")
+			}
+		})
+	}
 }

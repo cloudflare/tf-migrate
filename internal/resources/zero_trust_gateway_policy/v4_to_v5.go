@@ -8,6 +8,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/zclconf/go-cty/cty"
 
 	"github.com/cloudflare/tf-migrate/internal"
 	"github.com/cloudflare/tf-migrate/internal/transform"
@@ -181,32 +182,89 @@ func (m *V4ToV5Migrator) processRuleSettingsBlock(ruleSettingsBlock *hclwrite.Bl
 }
 
 // convertAddHeaders rewrites a v4 add_headers value (header => string) as v5
-// (header => list of strings). In an object literal each value is wrapped in
-// a list, and values that are already lists are kept. Any other expression,
-// such as a variable, becomes a for expression that wraps each value.
+// (header => list of strings).
+//
+// The v4 provider split each value on "," and sent the parts as separate
+// header values (inflateTeamsAddHeaders), and it skipped null values. The
+// output keeps that behavior, so the v5 config matches what the API holds:
+//
+//   - a string literal is split now: "a,b" becomes ["a", "b"]
+//   - any other value becomes split(",", value)
+//   - a value that is already a list is kept
+//   - a null value is dropped
+//   - a literal null add_headers stays null
+//   - any other expression, such as a variable, becomes a null-safe for
+//     expression that applies the same split
 func convertAddHeaders(attr *hclwrite.Attribute) (string, error) {
 	src := []byte(strings.TrimSpace(string(attr.Expr().BuildTokens(nil).Bytes())))
 	parsed, diags := hclsyntax.ParseExpression(src, "", hcl.InitialPos)
 	if diags.HasErrors() {
 		return "", diags
 	}
+	if isNullLiteral(parsed) {
+		return "null", nil
+	}
 	obj, ok := parsed.(*hclsyntax.ObjectConsExpr)
 	if !ok {
-		return fmt.Sprintf("{ for k, v in %s : k => [v] }", src), nil
-	}
-	if len(obj.Items) == 0 {
-		return "{}", nil
+		x := string(src)
+		if !isSimpleExpression(parsed) {
+			x = "(" + x + ")"
+		}
+		return fmt.Sprintf(`%s == null ? null : { for k, v in %s : k => split(",", v) if v != null }`, x, x), nil
 	}
 	items := make([]string, 0, len(obj.Items))
 	for _, item := range obj.Items {
 		key := string(item.KeyExpr.Range().SliceBytes(src))
 		value := string(item.ValueExpr.Range().SliceBytes(src))
-		if _, isList := item.ValueExpr.(*hclsyntax.TupleConsExpr); !isList {
-			value = "[" + value + "]"
+		switch v := item.ValueExpr.(type) {
+		case *hclsyntax.TupleConsExpr:
+			// Already a list.
+		case *hclsyntax.TemplateExpr:
+			if v.IsStringLiteral() {
+				lit, _ := v.Value(nil)
+				value = string(hclwrite.TokensForValue(splitHeaderValue(lit.AsString())).Bytes())
+			} else {
+				value = fmt.Sprintf(`split(",", %s)`, value)
+			}
+		default:
+			if isNullLiteral(v) {
+				continue
+			}
+			value = fmt.Sprintf(`split(",", %s)`, value)
 		}
 		items = append(items, key+" = "+value)
 	}
+	if len(items) == 0 {
+		return "{}", nil
+	}
 	return "{\n" + strings.Join(items, "\n") + "\n}", nil
+}
+
+// splitHeaderValue splits a header value the way the v4 provider did, with
+// no trimming.
+func splitHeaderValue(s string) cty.Value {
+	parts := strings.Split(s, ",")
+	vals := make([]cty.Value, len(parts))
+	for i, p := range parts {
+		vals[i] = cty.StringVal(p)
+	}
+	return cty.ListVal(vals)
+}
+
+func isNullLiteral(expr hclsyntax.Expression) bool {
+	lit, ok := expr.(*hclsyntax.LiteralValueExpr)
+	return ok && lit.Val.IsNull()
+}
+
+// isSimpleExpression reports whether expr can be repeated in a larger
+// expression without parentheses.
+func isSimpleExpression(expr hclsyntax.Expression) bool {
+	switch expr.(type) {
+	case *hclsyntax.ScopeTraversalExpr, *hclsyntax.RelativeTraversalExpr,
+		*hclsyntax.FunctionCallExpr, *hclsyntax.IndexExpr, *hclsyntax.ParenthesesExpr:
+		return true
+	}
+	return false
 }
 
 // normalizeDurationAttribute normalizes a duration attribute to match API format (e.g., "24h" -> "24h0m0s")
