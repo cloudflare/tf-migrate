@@ -1,6 +1,7 @@
 package cloud_connector_rules
 
 import (
+	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal"
@@ -43,10 +44,12 @@ func (m *V4ToV5Migrator) GetInvalidAttributeReferences() []transform.InvalidAttr
 
 func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite.Block) (*transform.TransformResult, error) {
 	body := block.Body()
+	staticFirst := false
 
-	for _, b := range body.Blocks() {
+	for i, b := range body.Blocks() {
 		switch {
 		case b.Type() == "rules":
+			staticFirst = staticFirst || i == firstRulesBlock(body)
 			transformRule(b.Body())
 		case b.Type() == "dynamic" && len(b.Labels()) == 1 && b.Labels()[0] == "rules":
 			for _, content := range tfhcl.FindBlocksByType(b.Body(), "content") {
@@ -56,9 +59,40 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 	}
 
 	tfhcl.ConvertDynamicBlocksToForExpression(body, "rules")
-	tfhcl.ConvertBlocksToAttributeList(body, "rules", nil)
+	// Mixed static and dynamic blocks: ConvertBlocksToAttributeList would overwrite the for-expression,
+	// so concat() them, keeping whichever came first in the source first, since rules are an ordered list.
+	if attr := body.GetAttribute("rules"); attr != nil && len(tfhcl.FindBlocksByType(body, "rules")) > 0 {
+		var objects []hclwrite.Tokens
+		for _, b := range tfhcl.FindBlocksByType(body, "rules") {
+			objects = append(objects, tfhcl.BuildObjectFromBlock(b))
+		}
+		static, dynamic := tfhcl.BuildArrayFromObjects(objects), attr.Expr().BuildTokens(nil)
+		args := []hclwrite.Tokens{dynamic, static}
+		if staticFirst {
+			args = []hclwrite.Tokens{static, dynamic}
+		}
+		body.SetAttributeRaw("rules", hclwrite.TokensForFunctionCall("concat", args...))
+		tfhcl.RemoveBlocksByType(body, "rules")
+		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+			Severity: hcl.DiagWarning,
+			Summary:  "Mixed static and dynamic 'rules' blocks merged via concat()",
+			Detail:   "Both static rules blocks and dynamic rules blocks were found. They have been merged into a single attribute using concat(). Rules are an ordered list, so check that the merged order matches the original.",
+		})
+	} else {
+		tfhcl.ConvertBlocksToAttributeList(body, "rules", nil)
+	}
 
 	return &transform.TransformResult{Blocks: []*hclwrite.Block{block}}, nil
+}
+
+// firstRulesBlock returns the index in body.Blocks() of the first static or dynamic rules block.
+func firstRulesBlock(body *hclwrite.Body) int {
+	for i, b := range body.Blocks() {
+		if b.Type() == "rules" || (b.Type() == "dynamic" && len(b.Labels()) == 1 && b.Labels()[0] == "rules") {
+			return i
+		}
+	}
+	return -1
 }
 
 func transformRule(rule *hclwrite.Body) {

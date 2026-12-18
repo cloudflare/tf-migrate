@@ -8,7 +8,7 @@ This guide covers how `cloudflare_cloud_connector_rules` migrates from v4 to v5.
 |--------|----|----|--------|
 | Resource name | `cloudflare_cloud_connector_rules` | `cloudflare_cloud_connector_rules` | No change |
 | `zone_id` | Required | Required | No change |
-| `rules` | Repeated `rules { ... }` blocks | List attribute of objects | Blocks converted, including `dynamic` blocks |
+| `rules` | Repeated `rules { ... }` blocks | List attribute of objects | Blocks converted, including `dynamic` blocks. Mixed static and `dynamic` blocks are merged with `concat()` |
 | Rule `provider` | `provider` | `cloud_connector_rules_provider` | Renamed |
 | Rule `parameters` | `parameters { host = ... }` block | `parameters = { host = ... }` object | Block converted |
 | Rule `enabled`, `expression`, `description` | | | No change |
