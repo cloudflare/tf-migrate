@@ -54,6 +54,29 @@ replacement, which issues a new CA public key and breaks SSH for every host
 that trusts the old one. Target v5.22.0 or later, and check that the plan
 shows no replacement for this resource before you apply.
 
+## Action required: add missing endpoints
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_dns_location`
+
+v5 requires `ipv4`, `ipv6`, `doh`, and `dot` inside `endpoints`. The warning
+names the ones the v4 configuration left out. Add each with the setting the
+location has today, for example `ipv6 = { enabled = false }`. The v4 provider
+failed on a partial `endpoints` block, so this mostly affects configurations
+that were never applied.
+
+## Unknown attribute reference: cloudflare_zero_trust_dns_location
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_dns_location`
+
+v5 removed `anonymized_logs_enabled`, so references to it need to go. v5 also
+makes `endpoints` and its `ipv4`, `ipv6`, `doh`, and `dot` entries single
+objects. References like `.endpoints[0].doh[0].enabled` become
+`.endpoints.doh.enabled`.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning

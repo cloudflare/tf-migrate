@@ -38,6 +38,8 @@ Every target version below has been live-tested end-to-end against real Cloudfla
 | v4.52.8 – v4.52.9 (current latest) | v5.29.0 | 1 resource | Fewest known issues before v5.30.0 |
 | v4.52.8 – v4.52.9 (current latest) | v5.30.0 | **0 resources** | ✓ **Recommended** — no known issues |
 
+Resources that no released provider can migrate yet are left out of these counts. See the footnotes under [Resource Support by Provider Version](#resource-support-by-provider-version).
+
 **Why two starting points?** `cloudflare_ruleset` migrates cleanly from v4.52.5–v4.52.7 on every target version above (confirmed by live-testing v4.52.5 → v5.19.1 directly), because those v4 releases never write the two problem fields to state in the first place. v4.52.8+ does write them, and the v5 source schema wasn't patched to accept either field until v5.22.0 (and even then, only for `asset_name`; v5.29.0 and later accept both — see footnote 5 under [Resource Support by Provider Version](#resource-support-by-provider-version) for the exact mechanism).
 
 The [Resource Support by Provider Version](#resource-support-by-provider-version) grid below reflects testing from v4.52.8+ (the realistic default, since it's what `~> 4.52.7` style constraints and fresh installs resolve to). If you're specifically on v4.52.5–v4.52.7, read the section immediately below instead — the picture is meaningfully better.
@@ -59,6 +61,8 @@ The [Resource Support by Provider Version](#resource-support-by-provider-version
 **Target v5.30.0.** It's the only validated version with no known issues, from either v4 starting point. If you can't move to v5.30.0, v5.29.0's one known issue only matters if you manage `cloudflare_address_map`. Before v5.29.0, v5.22.0 is the next best: its `cloudflare_d1_database` issue has a tf-migrate client-side workaround (see footnote 3 under [Resource Support by Provider Version](#resource-support-by-provider-version)), so **every resource this project tests except `cloudflare_address_map` migrates cleanly from v4.52.5–v4.52.7 at v5.22.0 — including `cloudflare_ruleset`.**
 
 `cloudflare_byo_ip_prefix` is left out of the table above entirely rather than counted as a failure: it requires a real BGP-announced IP prefix, which no test environment has — it's N/A at every version, for every source version, unrelated to any of this.
+
+`cloudflare_zero_trust_dns_location` is left out too: no released provider can upgrade its v4 state, so it fails at every version above (footnote 9).
 
 > **Empirically confirmed, not just inferred:** we live-tested a direct v4.52.5 → v5.19.1 migration of `cloudflare_ruleset` and `cloudflare_api_token` against real Cloudflare infrastructure. `ruleset` applied with zero references to `asset_name`/`content_converter` anywhere in plan, apply, or error output. The only failure was the already-known, already-documented `api_token` swap bug above — confirming it's unrelated to v4 source version.
 
@@ -171,6 +175,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | | `cloudflare_device_dex_test` / `cloudflare_zero_trust_dex_test` | `cloudflare_zero_trust_dex_test` | resource |
 | | `cloudflare_dlp_profile` / `cloudflare_zero_trust_dlp_profile` | `cloudflare_zero_trust_dlp_custom_profile` | resource |
 | | `cloudflare_zero_trust_dlp_predefined_profile` | `cloudflare_zero_trust_dlp_predefined_profile` | resource |
+| | `cloudflare_teams_location` / `cloudflare_zero_trust_dns_location` | `cloudflare_zero_trust_dns_location` | resource |
 | | `cloudflare_zero_trust_gateway_certificate` | `cloudflare_zero_trust_gateway_certificate` | resource |
 | | `cloudflare_teams_rule` | `cloudflare_zero_trust_gateway_policy` | resource |
 | | `cloudflare_teams_account` / `cloudflare_zero_trust_gateway_settings` | `cloudflare_zero_trust_gateway_settings` | resource |
@@ -277,6 +282,7 @@ Every resource above except `cloudflare_total_tls` and the Email Routing resourc
 | | `cloudflare_zero_trust_device_posture_rule` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_zero_trust_device_profiles` | ✅ | ✅ | ✅ | ✅ | ❌⁶ | ✅ | ✅ |
 | | `cloudflare_zero_trust_dex_test` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| | `cloudflare_zero_trust_dns_location` | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ |
 | | `cloudflare_zero_trust_dlp_custom_profile` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_zero_trust_dlp_predefined_profile` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_zero_trust_gateway_certificate` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -302,6 +308,7 @@ Every resource above except `cloudflare_total_tls` and the Email Routing resourc
 6. `service_mode_v2` schema gained new fields at v5.23.0; upgrading state written by earlier providers fails. Not yet root-caused upstream. Passes at v5.29.0 and later.
 7. Before v5.30.0 the provider can't upgrade v4 state for an address map with `ips` and plans a replacement when `ips` or `memberships` change ([provider #7299](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299)); v5.30.0 upgrades the state and updates both in place. Excluded from the matrix before v5.30.0. The e2e fixture is an address map with no IPs or memberships. See [`internal/resources/address_map/README.md`](internal/resources/address_map/README.md).
 8. ✅ covers configs written with `cloudflare_worker_domain`. tf-migrate also migrates the plural v4 alias `cloudflare_workers_domain` and writes a `moved {}` block for it, but no released v5 provider, up to and including v5.30.0, can move state from that name: the resource's `MoveState` only accepts `cloudflare_worker_domain`, so plan fails on the alias's `moved {}` block until the provider accepts both names. tf-migrate warns about each such block with a `removed {}` plus `import {}` workaround; see [DIAGNOSTICS.md](DIAGNOSTICS.md#action-required-replace-the-moved-block-for-cloudflare_workers_custom_domain). This comes from reading the provider source, not from a live run.
+9. No released provider can upgrade v4 DNS location state: v4 stores `endpoints` and its `ipv4`, `ipv6`, `doh`, and `dot` entries as one-element lists, and v5 decodes them as objects, so the upgrade fails. v5 also can't move state from `cloudflare_teams_location`. tf-migrate migrates the config, but the apply fails until the provider ships a state upgrader. Confirmed by planning hand-written v4 state without refresh against every version in this grid and v5.19.0; excluded from the matrix. See [`internal/resources/zero_trust_dns_location/README.md`](internal/resources/zero_trust_dns_location/README.md).
 
 </details>
 
