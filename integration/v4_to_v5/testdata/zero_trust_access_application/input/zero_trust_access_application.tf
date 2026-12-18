@@ -452,3 +452,13 @@ resource "cloudflare_zero_trust_access_application" "self_hosted_with_saas_app" 
     consumer_service_url = "https://removed.example.com/sso"
   }
 }
+
+# saas_app is a block in v4, so references index it with [0]. v5 makes it a
+# single nested attribute and the index has to go.
+output "cftftest_saml_entity_id" {
+  value = cloudflare_zero_trust_access_application.saas_saml.saas_app[0].sp_entity_id
+}
+
+output "cftftest_oidc_client_id" {
+  value = cloudflare_zero_trust_access_application.saas_oidc.saas_app.0.client_id
+}
