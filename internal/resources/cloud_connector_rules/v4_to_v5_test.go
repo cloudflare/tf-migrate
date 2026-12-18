@@ -89,6 +89,70 @@ resource "cloudflare_cloud_connector_rules" "dyn" {
   }]
 }`,
 		},
+		{
+			Name: "mixed static and dynamic rules are merged with concat",
+			Input: `
+resource "cloudflare_cloud_connector_rules" "mixed" {
+  zone_id = var.zone_id
+
+  rules {
+    expression = "http.uri"
+    provider   = "aws_s3"
+  }
+
+  dynamic "rules" {
+    for_each = var.buckets
+    content {
+      expression = rules.value.expression
+      provider   = "aws_s3"
+    }
+  }
+}`,
+			Expected: `
+resource "cloudflare_cloud_connector_rules" "mixed" {
+  zone_id = var.zone_id
+
+  rules = concat([{
+    expression                     = "http.uri"
+    cloud_connector_rules_provider = "aws_s3"
+    }], [for value in var.buckets : {
+    expression                     = value.expression
+    cloud_connector_rules_provider = "aws_s3"
+  }])
+}`,
+		},
+		{
+			Name: "mixed rules keep dynamic first when it comes first",
+			Input: `
+resource "cloudflare_cloud_connector_rules" "mixed" {
+  zone_id = var.zone_id
+
+  dynamic "rules" {
+    for_each = var.buckets
+    content {
+      expression = rules.value.expression
+      provider   = "aws_s3"
+    }
+  }
+
+  rules {
+    expression = "http.uri"
+    provider   = "aws_s3"
+  }
+}`,
+			Expected: `
+resource "cloudflare_cloud_connector_rules" "mixed" {
+  zone_id = var.zone_id
+
+  rules = concat([for value in var.buckets : {
+    expression                     = value.expression
+    cloud_connector_rules_provider = "aws_s3"
+    }], [{
+    expression                     = "http.uri"
+    cloud_connector_rules_provider = "aws_s3"
+  }])
+}`,
+		},
 	}
 
 	testhelpers.RunConfigTransformTests(t, tests, migrator)
