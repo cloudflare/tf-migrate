@@ -39,7 +39,7 @@ name: Supportability Matrix
 # For anything the heal doesn't cover, clean the stale entries by hand and
 # re-dispatch:
 #
-#   ./bin/e2e clean --modules <module> --version-suffix 5.19.0
+#   ./bin/e2e-runner clean --modules <module> --version-suffix 5.19.0
 #
 # Matrix legs run strictly sequentially (max-parallel: 1 + the concurrency
 # group below) because they share one account/zone, including a handful of
