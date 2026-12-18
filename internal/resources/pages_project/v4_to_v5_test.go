@@ -242,6 +242,52 @@ func TestV4ToV5Transformation(t *testing.T) {
 }`,
 			},
 			{
+				// v5 has no environment_variables or secrets and would drop them
+				// silently; they merge into env_vars like the state upgrade does.
+				Name: "Resource with environment_variables and secrets",
+				Input: `resource "cloudflare_pages_project" "example" {
+  account_id        = "test123"
+  name              = "test-project"
+  production_branch = "main"
+
+  deployment_configs {
+    preview {
+      environment_variables = {
+        ORIGIN = "https://example.com"
+        SHARED = "plain"
+      }
+      secrets = {
+        TOKEN  = "s3cret"
+        SHARED = "secret-wins"
+      }
+    }
+    production {
+      environment_variables = {}
+      secrets               = null
+    }
+  }
+}`,
+				Expected: `resource "cloudflare_pages_project" "example" {
+  account_id        = "test123"
+  name              = "test-project"
+  production_branch = "main"
+
+  deployment_configs = {
+    preview = {
+      fail_open = false
+      env_vars = {
+        ORIGIN = { type = "plain_text", value = "https://example.com" }
+        TOKEN  = { type = "secret_text", value = "s3cret" }
+        SHARED = { type = "secret_text", value = "secret-wins" }
+      }
+    }
+    production = {
+      fail_open = false
+    }
+  }
+}`,
+			},
+			{
 				Name: "Resource with kv_namespaces binding",
 				Input: `resource "cloudflare_pages_project" "example" {
   account_id        = "test123"

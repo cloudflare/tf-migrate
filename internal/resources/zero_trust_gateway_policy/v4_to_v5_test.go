@@ -300,7 +300,7 @@ func TestV4ToV5Transformation_AddHeaders(t *testing.T) {
 
 	tests := []testhelpers.ConfigTestCase{
 		{
-			Name: "literal header values are wrapped in lists",
+			Name: "header values are split on commas like v4",
 			Input: `resource "cloudflare_zero_trust_gateway_policy" "headers" {
   account_id = "f037e56e89293a057740de681ac9abbe"
   name       = "Add headers"
@@ -310,6 +310,7 @@ func TestV4ToV5Transformation_AddHeaders(t *testing.T) {
   rule_settings {
     add_headers = {
       "X-Team"    = "platform"
+      "X-Multi"   = "a,b"
       "X-Tags"    = ["a", "b"]
       "X-Account" = var.account_name
     }
@@ -324,8 +325,9 @@ func TestV4ToV5Transformation_AddHeaders(t *testing.T) {
   rule_settings = {
     add_headers = {
       "X-Team"    = ["platform"]
+      "X-Multi"   = ["a", "b"]
       "X-Tags"    = ["a", "b"]
-      "X-Account" = [var.account_name]
+      "X-Account" = split(",", var.account_name)
     }
   }
 }`,
@@ -337,16 +339,58 @@ func TestV4ToV5Transformation_AddHeaders(t *testing.T) {
 
 // The shared config helper can't parse a for expression nested in an object,
 // so the non-literal case checks convertAddHeaders directly.
-func TestConvertAddHeadersNonLiteral(t *testing.T) {
-	f, diags := hclwrite.ParseConfig([]byte("add_headers = var.headers\n"), "test.tf", hcl.InitialPos)
-	if diags.HasErrors() {
-		t.Fatal(diags)
-	}
-	got, err := convertAddHeaders(f.Body().GetAttribute("add_headers"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "{ for k, v in var.headers : k => [v] }"; got != want {
-		t.Errorf("got %q, want %q", got, want)
+func TestConvertAddHeaders(t *testing.T) {
+	for _, tt := range []struct{ name, input, want string }{
+		{
+			name:  "variable is split null-safely",
+			input: "var.headers",
+			want:  `var.headers == null ? null : { for k, v in var.headers : k => split(",", v) if v != null }`,
+		},
+		{
+			name:  "conditional is parenthesized",
+			input: "var.on ? var.headers : {}",
+			want:  `(var.on ? var.headers : {}) == null ? null : { for k, v in (var.on ? var.headers : {}) : k => split(",", v) if v != null }`,
+		},
+		{
+			name:  "literal null stays null",
+			input: "null",
+			want:  "null",
+		},
+		{
+			name:  "empty object stays empty",
+			input: "{}",
+			want:  "{}",
+		},
+		{
+			// v4 sent "a,b" as two header values.
+			name:  "comma-separated literal is split without trimming",
+			input: `{ "X-Multi" = "a,b, c" }`,
+			want:  "{\n\"X-Multi\" = [\"a\", \"b\", \" c\"]\n}",
+		},
+		{
+			name:  "non-literal value is split at plan time",
+			input: `{ "X-Account" = var.account, "X-Tmpl" = "${var.a},b" }`,
+			want:  "{\n\"X-Account\" = split(\",\", var.account)\n\"X-Tmpl\" = split(\",\", \"${var.a},b\")\n}",
+		},
+		{
+			// v4 skipped null values.
+			name:  "null value is dropped",
+			input: `{ "X-Gone" = null, "X-Kept" = ["a"] }`,
+			want:  "{\n\"X-Kept\" = [\"a\"]\n}",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f, diags := hclwrite.ParseConfig([]byte("add_headers = "+tt.input+"\n"), "test.tf", hcl.InitialPos)
+			if diags.HasErrors() {
+				t.Fatal(diags)
+			}
+			got, err := convertAddHeaders(f.Body().GetAttribute("add_headers"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
+			}
+		})
 	}
 }

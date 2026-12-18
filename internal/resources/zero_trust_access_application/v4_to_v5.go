@@ -67,6 +67,29 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 
 	body := block.Body()
 
+	// v4 import IDs are <account_id>/<app_id>, so an imported application has
+	// account_id in state even when the config names only a zone (account_id
+	// is computed in v4). The v5 state upgrade keeps it, and a config without
+	// it plans account_id -> null, which replaces the application. tf-migrate
+	// can't see state, so ask the user to check.
+	if body.GetAttribute("zone_id") != nil && body.GetAttribute("account_id") == nil {
+		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+			Severity: hcl.DiagWarning,
+			Summary:  fmt.Sprintf("Action required: check account_id in state for cloudflare_zero_trust_access_application.%s", resourceName),
+			Detail: fmt.Sprintf(`This application's config sets zone_id but not account_id. If its v4 state also
+has account_id (for example, because it was imported with an <account_id>/<app_id>
+ID), v4 managed it at the account level, and v5 plans to replace it: the application
+gets a new AUD, and every service that validates the old one loses access.
+
+Before you upgrade, run this with the v4 provider:
+
+  terraform state show %s.%s
+
+If the output has account_id, add account_id with that value next to zone_id in this
+resource. The plan then keeps the application in place.`, originalResourceType, resourceName),
+		})
+	}
+
 	// V4 has type default = "self_hosted", default to this value if type is not specified in V4 config
 	tfhcl.EnsureAttribute(body, "type", "self_hosted")
 

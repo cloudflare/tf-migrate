@@ -160,3 +160,26 @@ resource "cloudflare_pages_project" "deployment_only" {
     }
   }
 }
+
+# Test Case 7: Environment variables and secrets (v5 merges them into env_vars)
+resource "cloudflare_pages_project" "env_vars" {
+  account_id        = var.cloudflare_account_id
+  name              = "${local.name_prefix}-env-vars"
+  production_branch = "main"
+
+  deployment_configs {
+    preview {
+      environment_variables = {
+        STAGING_ORIGIN = "https://staging.example.com"
+      }
+      secrets = {
+        API_TOKEN = "cftftest-not-a-real-secret"
+      }
+    }
+    production {
+      environment_variables = {
+        ORIGIN = "https://example.com"
+      }
+    }
+  }
+}

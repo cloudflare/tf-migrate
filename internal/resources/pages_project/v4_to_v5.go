@@ -140,6 +140,11 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 			// v4: service_binding { name = "MY_SERVICE" service = "worker-1" }
 			// v5: services = { MY_SERVICE = { service = "worker-1" } }
 			tfhcl.ConvertServiceBindingBlocksToServicesMap(previewBody)
+
+			// v4 environment_variables + secrets -> v5 env_vars
+			if err := convertEnvVars(previewBody); err != nil {
+				return nil, err
+			}
 		}
 
 		// Process production deployment config (deepest first)
@@ -166,6 +171,10 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 			// v4: service_binding { name = "MY_SERVICE" service = "worker-1" }
 			// v5: services = { MY_SERVICE = { service = "worker-1" } }
 			tfhcl.ConvertServiceBindingBlocksToServicesMap(productionBody)
+
+			if err := convertEnvVars(productionBody); err != nil {
+				return nil, err
+			}
 		}
 
 		// Convert preview and production blocks to attributes

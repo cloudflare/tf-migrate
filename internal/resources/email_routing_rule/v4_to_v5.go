@@ -42,29 +42,34 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 	for _, rename := range [][2]string{{"matcher", "matchers"}, {"action", "actions"}} {
 		blockType, attrName := rename[0], rename[1]
 
+		// A dynamic block stays when it cannot be converted, when it is mixed
+		// with static blocks, or when it is not the only one for this type.
+		var reason string
 		if dynBlock := tfhcl.FindDynamicBlockFor(body, blockType); dynBlock == nil {
 			tfhcl.ConvertBlocksToAttributeList(body, blockType, nil)
-		} else if len(tfhcl.FindBlocksByType(body, blockType)) == 0 {
-			tfhcl.ConvertDynamicBlockToForList(body, dynBlock, blockType)
+		} else if len(tfhcl.FindBlocksByType(body, blockType)) > 0 {
+			reason = fmt.Sprintf("the resource also has static %q blocks, which were left in place too", blockType)
+		} else if ok, why := tfhcl.ConvertDynamicBlockToForList(body, dynBlock, blockType); !ok {
+			reason = why
+		} else if tfhcl.HasDynamicBlockFor(body, blockType) {
+			reason = fmt.Sprintf("the resource has more than one dynamic %q block; the first became %q, the rest were left in place", blockType, attrName)
 		}
 		tfhcl.RenameAttribute(body, blockType, attrName)
 
-		// A dynamic block stays when it cannot be converted, when it is mixed
-		// with static blocks, or when it is not the only one for this type.
-		if tfhcl.HasDynamicBlockFor(body, blockType) {
+		if reason != "" {
 			ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
 				Severity: hcl.DiagWarning,
 				Summary: fmt.Sprintf("Dynamic block not migrated on %s.%s",
 					tfhcl.GetResourceType(block), tfhcl.GetResourceName(block)),
 				Detail: fmt.Sprintf(
-					"A dynamic %q block could not be converted automatically.\n\n"+
-						"It has been left in place, but v5 expects the list attribute %q "+
-						"rather than repeated blocks, so the configuration will not "+
-						"validate until it is rewritten by hand, for example:\n\n"+
+					"A dynamic %q block could not be converted automatically: %s.\n\n"+
+						"v5 expects the list attribute %q rather than repeated blocks, so "+
+						"the configuration will not validate until it is rewritten by hand, "+
+						"for example:\n\n"+
 						"  %s = [for k, v in <for_each> : {\n"+
 						"    type = v.type\n"+
 						"  }]",
-					blockType, attrName, attrName),
+					blockType, reason, attrName, attrName),
 			})
 		}
 	}
