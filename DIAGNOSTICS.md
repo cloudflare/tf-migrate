@@ -54,6 +54,16 @@ replacement, which issues a new CA public key and breaks SSH for every host
 that trusts the old one. Target v5.22.0 or later, and check that the plan
 shows no replacement for this resource before you apply.
 
+## Review changed attribute reference: cloudflare_cloud_connector_rules
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_cloud_connector_rules`
+
+v5 renames each rule's `provider` field to `cloud_connector_rules_provider`.
+Update expressions that read `.provider` from `rules` entries. Consumers that
+read other rule fields, or only count the rules, can stay as they are.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning
