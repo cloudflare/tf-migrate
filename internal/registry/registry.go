@@ -34,6 +34,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/email_routing_rule"
 	"github.com/cloudflare/tf-migrate/internal/resources/email_routing_settings"
 	"github.com/cloudflare/tf-migrate/internal/resources/healthcheck"
+	"github.com/cloudflare/tf-migrate/internal/resources/hostname_tls_setting"
 	"github.com/cloudflare/tf-migrate/internal/resources/hyperdrive_config"
 	"github.com/cloudflare/tf-migrate/internal/resources/leaked_credential_check"
 	"github.com/cloudflare/tf-migrate/internal/resources/leaked_credential_check_rule"
@@ -143,6 +144,7 @@ func RegisterAllMigrations() {
 	email_routing_rule.NewV4ToV5Migrator()
 	email_routing_settings.NewV4ToV5Migrator()
 	healthcheck.NewV4ToV5Migrator()
+	hostname_tls_setting.NewV4ToV5Migrator()
 	hyperdrive_config.NewV4ToV5Migrator()
 	leaked_credential_check.NewV4ToV5Migrator()
 	leaked_credential_check_rule.NewV4ToV5Migrator()

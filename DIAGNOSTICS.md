@@ -54,6 +54,23 @@ replacement, which issues a new CA public key and breaks SSH for every host
 that trusts the old one. Target v5.22.0 or later, and check that the plan
 shows no replacement for this resource before you apply.
 
+## Action required: re-import cloudflare_hostname_tls_setting with the v5 provider
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_hostname_tls_setting`
+
+The v5 provider can't upgrade v4 state for this resource. The v4 string
+`value` doesn't decode as v5's dynamic `value`, and v4 stored the setting name
+as `setting`, not `setting_id`. tf-migrate migrates the config, but the first
+v5 plan fails until you replace the state entry. For each resource, remove the
+v4 state entry with `terraform state rm`, then import it with the v5 provider.
+Where `state rm` isn't available, comment out the resource block, apply a
+`removed {}` block with `lifecycle { destroy = false }` using the v4 provider,
+then restore the resource and add the `import {}` block. The warning gives the import ID,
+`<zone_id>/<setting_id>/<hostname>`, with literal values filled in. The setting
+in Cloudflare doesn't change.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning
