@@ -17,6 +17,7 @@ This guide explains how `cloudflare_access_application` / `cloudflare_zero_trust
 | `saas_app` | Block with nested blocks | Attribute with nested objects | Major restructuring |
 | `scim_config` | Block with nested blocks | Attribute with nested objects | Restructuring |
 | `landing_page_design` | Block | Attribute object | Syntax change |
+| `account_id` with `zone_id` | Computed: import sets `account_id` even for zone-scoped apps | Changing it replaces the app | Warning on zone-only configs: add `account_id` if state has it ([DIAGNOSTICS.md](../../../DIAGNOSTICS.md#action-required-check-account_id-in-state-for-cloudflare_zero_trust_access_application)) |
 
 
 ---
