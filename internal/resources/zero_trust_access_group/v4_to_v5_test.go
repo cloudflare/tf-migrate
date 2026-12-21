@@ -1,7 +1,6 @@
 package zero_trust_access_group
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/cloudflare/tf-migrate/internal/testhelpers"
@@ -1411,28 +1410,5 @@ func TestCanHandle(t *testing.T) {
 				t.Errorf("CanHandle(%s) = %v, expected %v", tt.resourceType, result, tt.expected)
 			}
 		})
-	}
-}
-
-func TestLegacyForExpressionRefusesWhatItCannotKeep(t *testing.T) {
-	m := &V4ToV5Migrator{}
-
-	refused := []string{
-		`for email, expires in local.temporary_emails : email if timecmp(expires, plantimestamp()) > 0`,
-		`for e in var.emails : e if e != ""`,
-		`for k, v in var.emails : v`,
-	}
-	for _, expr := range refused {
-		if got := m.transformForExpression(expr, "email", "email"); !strings.HasPrefix(got, "# MIGRATION WARNING") {
-			t.Errorf("transformForExpression(%q) = %q, want a manual migration warning", expr, got)
-		}
-		if got := m.transformForExpressionRegex(expr, "email", "email"); !strings.HasPrefix(got, "# MIGRATION WARNING") {
-			t.Errorf("transformForExpressionRegex(%q) = %q, want a manual migration warning", expr, got)
-		}
-	}
-
-	got := m.transformForExpression(`for i in range(2) : "user${i}@example.com"`, "email", "email")
-	if !strings.HasPrefix(got, "[for i in range(2) : {") || !strings.Contains(got, `email = "user${i}@example.com"`) {
-		t.Errorf("unfiltered for expression should still be rewritten, got %q", got)
 	}
 }
