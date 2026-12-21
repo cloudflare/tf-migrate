@@ -1166,3 +1166,72 @@ func TestGlobalExemptionWebhookURLRedacted(t *testing.T) {
 		t.Error("a real url change must not be exempted")
 	}
 }
+
+func TestPagesProjectExemptions(t *testing.T) {
+	config, err := LoadDriftExemptionsFromDir(filepath.Join("..", "..", "e2e"), []string{"pages_project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement := func(mode string) string {
+		return `
+  # module.pages_project.cloudflare_pages_project.env_vars will be updated in-place
+  ~ resource "cloudflare_pages_project" "env_vars" {
+      ~ deployment_configs       = {
+          ~ preview    = {
+              - placement                            = {
+                  - mode = "` + mode + `" -> null
+                } -> null
+                # (6 unchanged attributes hidden)
+            }
+          ~ production = {
+              - placement                            = {
+                  - mode = "` + mode + `" -> null
+                } -> null
+                # (6 unchanged attributes hidden)
+            }
+        }
+        id                       = "cftftest-env-vars"
+        # (9 unchanged attributes hidden)
+    }
+`
+	}
+	envVarsRemoved := `
+  # module.pages_project.cloudflare_pages_project.env_vars will be updated in-place
+  ~ resource "cloudflare_pages_project" "env_vars" {
+      ~ deployment_configs       = {
+          ~ preview    = {
+              - env_vars                             = {
+                  - "TOKEN" = {
+                      - type  = "secret_text" -> null
+                      - value = (sensitive value) -> null
+                    }
+                } -> null
+                # (6 unchanged attributes hidden)
+            }
+        }
+        id                       = "cftftest-env-vars"
+        # (9 unchanged attributes hidden)
+    }
+`
+
+	tests := []struct {
+		name   string
+		plan   string
+		exempt bool
+	}{
+		{"empty placement mode is exempt", placement(""), true},
+		{"real placement mode is drift", placement("smart"), false},
+		{"env_vars removal is drift", envVarsRemoved, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			onlyComputed, triggered, _, _, _ := hasOnlyComputedChangesWithExemptions(tt.plan, config)
+			if onlyComputed != tt.exempt {
+				t.Errorf("onlyComputed = %v, want %v (triggered = %v)", onlyComputed, tt.exempt, triggered)
+			}
+			if tt.exempt && triggered["pages_project_empty_placement"] == 0 {
+				t.Errorf("pages_project_empty_placement not triggered: %v", triggered)
+			}
+		})
+	}
+}
