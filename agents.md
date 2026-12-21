@@ -69,7 +69,7 @@ Built by `BuildConfigPipeline(log, provider)` in `internal/pipeline/pipeline.go`
 tf-migrate/
 ├── cmd/
 │   ├── tf-migrate/          # Main CLI binary (migrate, verify-drift, version commands)
-│   └── e2e/                 # E2E test runner binary
+│   └── e2e-runner/          # E2E test runner binary
 │
 ├── internal/
 │   ├── migrator.go          # Central migrator registry (RegisterMigrator, GetMigrator, GetAllMigrators)
@@ -556,27 +556,27 @@ E2E tests create and destroy real Cloudflare infrastructure. Use a dedicated tes
 5. drift    → terraform plan; verify "No changes" (with optional exemptions)
 ```
 
-**E2E runner binary commands** (binary is `./bin/e2e`):
+**E2E runner binary commands** (binary is `./bin/e2e-runner`):
 
 ```bash
 # Full suite
-./bin/e2e run --apply-exemptions
+./bin/e2e-runner run --apply-exemptions
 
 # Specific resources
-./bin/e2e run --resources dns_record,zone_setting --apply-exemptions
+./bin/e2e-runner run --resources dns_record,zone_setting --apply-exemptions
 
 # Exclude resources
-./bin/e2e run --exclude byo_ip_prefix --apply-exemptions
+./bin/e2e-runner run --exclude byo_ip_prefix --apply-exemptions
 
 # Individual steps
-./bin/e2e init [--resources <csv>]
-./bin/e2e migrate [--resources <csv>] [--target-provider-version <ver>]
-./bin/e2e clean --modules dns_record,zone_setting
-./bin/e2e bootstrap
+./bin/e2e-runner init [--resources <csv>]
+./bin/e2e-runner migrate [--resources <csv>] [--target-provider-version <ver>]
+./bin/e2e-runner clean --modules dns_record,zone_setting
+./bin/e2e-runner bootstrap
 
 # v5 provider upgrade testing
-./bin/e2e v5-upgrade [--from-version <ver>] [--to-version <ver>] [--resources <csv>]
-./bin/e2e v5-upgrade-clean [--from-version <ver>] [--to-version <ver>]
+./bin/e2e-runner v5-upgrade [--from-version <ver>] [--to-version <ver>] [--resources <csv>]
+./bin/e2e-runner v5-upgrade-clean [--from-version <ver>] [--to-version <ver>]
 ```
 
 **Import annotations** — for resources that must be imported rather than created:
@@ -599,6 +599,42 @@ integration/v4_to_v5/testdata/<resource>/postmigrate/*.patch
 ```
 
 First line of each patch file = target `resourcetype.name`. Remaining lines are injected after the opening brace.
+
+### Running E2E in CI (supportability matrix)
+
+E2E does not run on PRs. To test a branch against real infrastructure without local credentials, dispatch
+`.github/workflows/supportability-matrix.yml`. It uses the repo's secrets and the shared test account and zone. It
+also runs weekly on `main`.
+
+```bash
+# One provider version (fastest)
+gh workflow run supportability-matrix.yml -R cloudflare/tf-migrate \
+  --ref <branch> -f target_version=5.30.0
+
+# Every version in the matrix (omit target_version)
+gh workflow run supportability-matrix.yml -R cloudflare/tf-migrate --ref <branch>
+
+# Find the run and follow it
+gh run list -R cloudflare/tf-migrate --workflow supportability-matrix.yml --branch <branch> --limit 1
+gh run watch <run-id> -R cloudflare/tf-migrate
+```
+
+- Needs write access to the repo, and `--ref` must be a branch in `cloudflare/tf-migrate`. Fork branches can't be
+  dispatched.
+- `target_version` must match a `version` in the workflow's `matrix.include`. The legs for other versions are still
+  created and show as successful, but they skip the test step. Only the `v4 -> v<target_version>` leg matters.
+- There's no input to pick resources. Every module runs except those in that leg's `exclude` list. To keep a new
+  resource out of a version that can't support it, add it to `exclude` and document why in the workflow header.
+- The run uses the workflow file from `--ref`, so a branch that edits the workflow (for example, adding an exclude)
+  is tested with its own matrix.
+- Runs go one at a time (`concurrency: supportability-matrix`, `cancel-in-progress: false`). GitHub keeps one running
+  and one pending run per group, so each new dispatch cancels the previous pending run. To test several branches,
+  wait for each run to finish before dispatching the next. Check first with
+  `gh run list -R cloudflare/tf-migrate --workflow supportability-matrix.yml --limit 3`.
+- Every leg shares the v4 state slot `VERSION_SUFFIX=5.19.0`. If a run leaves stale state behind, follow the cleanup
+  steps in the workflow header (`./bin/e2e-runner clean --modules <module> --version-suffix 5.19.0`), then dispatch
+  again.
+- The PR checks (unit, integration, lint-testdata) don't touch infrastructure. A green PR doesn't mean the matrix ran.
 
 ---
 
@@ -681,7 +717,7 @@ The `verify-drift` command uses exemptions embedded at build time from `internal
 git clone https://github.com/cloudflare/tf-migrate
 cd tf-migrate
 go mod download
-make build-all   # builds ./bin/tf-migrate and ./bin/e2e
+make build-all   # builds ./bin/tf-migrate and ./bin/e2e-runner
 ```
 
 ### Adding a New Resource Transformer
