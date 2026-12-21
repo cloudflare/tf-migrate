@@ -1438,3 +1438,32 @@ func TestBuildExprTokens_UnknownSynthesizedNode(t *testing.T) {
 		t.Fatalf("expected %q in output, got %q", unknownExprMarker, got)
 	}
 }
+
+// The bail-out only fires for a synthesized node type buildExprTokens has no
+// case for, which parsed config can't produce, so drive it with one directly.
+func TestSetConditionOrWarn_UnknownExprKeepsV4Value(t *testing.T) {
+	m := &V4ToV5Migrator{}
+	f, diags := hclwrite.ParseConfig([]byte("include = [{ everyone = true }]\n"), "test.tf", hcl.InitialPos)
+	if diags.HasErrors() {
+		t.Fatal(diags)
+	}
+	ctx := &transform.Context{}
+
+	setConditionOrWarn(ctx, f.Body(), "test", "include", m.buildExprTokens(&hclsyntax.SplatExpr{}, nil))
+
+	got := string(f.Bytes())
+	if !strings.Contains(got, "include = [{ everyone = true }]") || strings.Contains(got, "null") {
+		t.Errorf("expected v4 value kept and no null, got:\n%s", got)
+	}
+	if !strings.Contains(got, "# MIGRATION WARNING: include could not be converted automatically; rewrite it in v5 syntax") {
+		t.Errorf("expected warning comment, got:\n%s", got)
+	}
+	if len(ctx.Diagnostics) != 1 {
+		t.Fatalf("expected 1 diagnostic, got %d", len(ctx.Diagnostics))
+	}
+	d := ctx.Diagnostics[0]
+	if d.Severity != hcl.DiagWarning || d.Summary != "MIGRATION WARNING: access policy condition needs manual migration" ||
+		!strings.Contains(d.Detail, "cloudflare_zero_trust_access_policy.test") || !strings.Contains(d.Detail, "include") {
+		t.Errorf("unexpected diagnostic: %+v", d)
+	}
+}

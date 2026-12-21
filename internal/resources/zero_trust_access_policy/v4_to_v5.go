@@ -336,20 +336,26 @@ func (m *V4ToV5Migrator) transformConditionAttributes(ctx *transform.Context, re
 
 		// Convert back to tokens and set the attribute
 		tokens := m.buildExprTokens(transformedExpr, src)
-		if bytes.Contains(tokens.Bytes(), []byte(unknownExprMarker)) {
-			// Writing the null would silently change what the rule matches,
-			// so leave the v4 value for validate to reject and say why.
-			tfhcl.AppendWarningComment(body, fmt.Sprintf("%s could not be converted automatically; rewrite it in v5 syntax", attrName))
-			ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
-				Severity: hcl.DiagWarning,
-				Summary:  "MIGRATION WARNING: access policy condition needs manual migration",
-				Detail: fmt.Sprintf("cloudflare_zero_trust_access_policy.%s: tf-migrate could not convert the %s expression, so it is left in v4 shape. Rewrite it in v5 syntax before running terraform plan.",
-					resourceName, attrName),
-			})
-			continue
-		}
-		body.SetAttributeRaw(attrName, tokens)
+		setConditionOrWarn(ctx, body, resourceName, attrName, tokens)
 	}
+}
+
+// setConditionOrWarn writes tokens to attrName unless they contain
+// unknownExprMarker. Writing the null would silently change what the rule
+// matches, so in that case it leaves the v4 value for validate to reject and
+// says why.
+func setConditionOrWarn(ctx *transform.Context, body *hclwrite.Body, resourceName, attrName string, tokens hclwrite.Tokens) {
+	if bytes.Contains(tokens.Bytes(), []byte(unknownExprMarker)) {
+		tfhcl.AppendWarningComment(body, fmt.Sprintf("%s could not be converted automatically; rewrite it in v5 syntax", attrName))
+		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+			Severity: hcl.DiagWarning,
+			Summary:  "MIGRATION WARNING: access policy condition needs manual migration",
+			Detail: fmt.Sprintf("cloudflare_zero_trust_access_policy.%s: tf-migrate could not convert the %s expression, so it is left in v4 shape. Rewrite it in v5 syntax before running terraform plan.",
+				resourceName, attrName),
+		})
+		return
+	}
+	body.SetAttributeRaw(attrName, tokens)
 }
 
 // transformConditionExpression transforms a condition list expression
