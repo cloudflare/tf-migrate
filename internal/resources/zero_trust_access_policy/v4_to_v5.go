@@ -1,6 +1,7 @@
 package zero_trust_access_policy
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -214,7 +215,7 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 
 	// 6. Then process include/exclude/require condition transformations
 	// These require complex AST manipulation
-	m.transformConditionAttributes(body)
+	m.transformConditionAttributes(ctx, resourceName, body)
 
 	// 7. Remove empty exclude and require arrays (v5 provider normalizes them to null)
 	// Only remove exclude and require, keep include even if empty
@@ -303,7 +304,7 @@ func (m *V4ToV5Migrator) removeEmptyConditionArrays(body *hclwrite.Body) {
 // 1. Boolean attributes (everyone, certificate, any_valid_service_token) -> empty objects
 // 2. Array attributes (email, group, ip, email_domain, geo) -> split into multiple objects
 // 3. GitHub blocks -> rename to github_organization and expand teams
-func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) {
+func (m *V4ToV5Migrator) transformConditionAttributes(ctx *transform.Context, resourceName string, body *hclwrite.Body) {
 	conditionAttrs := []string{"include", "exclude", "require"}
 
 	for _, attrName := range conditionAttrs {
@@ -334,7 +335,19 @@ func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) {
 		}
 
 		// Convert back to tokens and set the attribute
-		tokens := m.exprToTokens(transformedExpr)
+		tokens := m.buildExprTokens(transformedExpr, src)
+		if bytes.Contains(tokens.Bytes(), []byte(unknownExprMarker)) {
+			// Writing the null would silently change what the rule matches,
+			// so leave the v4 value for validate to reject and say why.
+			tfhcl.AppendWarningComment(body, fmt.Sprintf("%s could not be converted automatically; rewrite it in v5 syntax", attrName))
+			ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+				Severity: hcl.DiagWarning,
+				Summary:  "MIGRATION WARNING: access policy condition needs manual migration",
+				Detail: fmt.Sprintf("cloudflare_zero_trust_access_policy.%s: tf-migrate could not convert the %s expression, so it is left in v4 shape. Rewrite it in v5 syntax before running terraform plan.",
+					resourceName, attrName),
+			})
+			continue
+		}
 		body.SetAttributeRaw(attrName, tokens)
 	}
 }
@@ -1010,41 +1023,15 @@ func (m *V4ToV5Migrator) newKeyExpr(key string) hclsyntax.Expression {
 	}
 }
 
-// exprToTokens converts a syntax expression to write tokens
-func (m *V4ToV5Migrator) exprToTokens(expr hclsyntax.Expression) hclwrite.Tokens {
-	if expr == nil {
-		return nil
-	}
+// unknownExprMarker is emitted for a synthesized node buildExprTokens can't
+// print and has no source for. transformConditionAttributes refuses output
+// that contains it rather than writing a silent null.
+const unknownExprMarker = "/* UNKNOWN EXPR TYPE */"
 
-	// Directly build tokens from the syntax expression
-	return m.buildExprTokens(expr)
-}
-
-// syntaxToBytes converts a syntax expression to formatted bytes
-func (m *V4ToV5Migrator) syntaxToBytes(expr hclsyntax.Expression) []byte {
-	// Build a temporary file to serialize the expression
-	file := hclwrite.NewEmptyFile()
-	body := file.Body()
-
-	// Recursively build the expression
-	tokens := m.buildExprTokens(expr)
-	body.SetAttributeRaw("_temp", tokens)
-
-	tempAttr := body.GetAttribute("_temp")
-	if tempAttr != nil {
-		return tempAttr.Expr().BuildTokens(nil).Bytes()
-	}
-
-	return []byte{}
-}
-
-// syntaxToBytesAsTokens converts syntax expression to hclwrite tokens
-func (m *V4ToV5Migrator) syntaxToBytesAsTokens(expr hclsyntax.Expression) hclwrite.Tokens {
-	return m.buildExprTokens(expr)
-}
-
-// buildExprTokens recursively builds hclwrite tokens from hclsyntax expression
-func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tokens {
+// buildExprTokens recursively builds hclwrite tokens from hclsyntax expression.
+// src is the source the expression was parsed from; node types without a case
+// below are copied from it verbatim.
+func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression, src []byte) hclwrite.Tokens {
 	var tokens hclwrite.Tokens
 
 	// Handle nil
@@ -1060,7 +1047,7 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 				tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComma, Bytes: []byte(",")})
 				tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenNewline, Bytes: []byte("\n")})
 			}
-			tokens = append(tokens, m.buildExprTokens(item)...)
+			tokens = append(tokens, m.buildExprTokens(item, src)...)
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte("]")})
 
@@ -1070,9 +1057,9 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 			if i > 0 {
 				tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenNewline, Bytes: []byte("\n")})
 			}
-			tokens = append(tokens, m.buildExprTokens(item.KeyExpr)...)
+			tokens = append(tokens, m.buildExprTokens(item.KeyExpr, src)...)
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenEqual, Bytes: []byte(" = ")})
-			tokens = append(tokens, m.buildExprTokens(item.ValueExpr)...)
+			tokens = append(tokens, m.buildExprTokens(item.ValueExpr, src)...)
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrace, Bytes: []byte("}")})
 
@@ -1080,10 +1067,10 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 		// For object keys, just use the wrapped expression
 		if e.ForceNonLiteral {
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOParen, Bytes: []byte("(")})
-			tokens = append(tokens, m.buildExprTokens(e.Wrapped)...)
+			tokens = append(tokens, m.buildExprTokens(e.Wrapped, src)...)
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte(")")})
 		} else {
-			tokens = append(tokens, m.buildExprTokens(e.Wrapped)...)
+			tokens = append(tokens, m.buildExprTokens(e.Wrapped, src)...)
 		}
 
 	case *hclsyntax.ScopeTraversalExpr:
@@ -1112,7 +1099,9 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 
 	case *hclsyntax.LiteralValueExpr:
 		// Format the literal value with proper token types
-		if e.Val.Type() == cty.String {
+		if e.Val.IsNull() {
+			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("null")})
+		} else if e.Val.Type() == cty.String {
 			// String literals need to be quoted
 			strVal := e.Val.AsString()
 			tokens = append(tokens, &hclwrite.Token{
@@ -1157,7 +1146,7 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 		// Handle template expressions (interpolations)
 		if len(e.Parts) == 1 {
 			// Simple template with just a literal
-			tokens = append(tokens, m.buildExprTokens(e.Parts[0])...)
+			tokens = append(tokens, m.buildExprTokens(e.Parts[0], src)...)
 		} else {
 			// Complex template with interpolations - serialize properly
 			// Start the quoted string
@@ -1203,7 +1192,7 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 				default:
 					// Other expression types in templates - try to serialize recursively
 					tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenTemplateInterp, Bytes: []byte("${")})
-					tokens = append(tokens, m.buildExprTokens(p)...)
+					tokens = append(tokens, m.buildExprTokens(p, src)...)
 					tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenTemplateSeqEnd, Bytes: []byte("}")})
 				}
 			}
@@ -1214,7 +1203,7 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 
 	case *hclsyntax.RelativeTraversalExpr:
 		// Handle relative traversals like each.key, each.value, count.index
-		tokens = append(tokens, m.buildExprTokens(e.Source)...)
+		tokens = append(tokens, m.buildExprTokens(e.Source, src)...)
 		for _, step := range e.Traversal {
 			switch t := step.(type) {
 			case hcl.TraverseAttr:
@@ -1233,9 +1222,9 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 
 	case *hclsyntax.IndexExpr:
 		// Handle index expressions like resource.name[each.key]
-		tokens = append(tokens, m.buildExprTokens(e.Collection)...)
+		tokens = append(tokens, m.buildExprTokens(e.Collection, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOBrack, Bytes: []byte("[")})
-		tokens = append(tokens, m.buildExprTokens(e.Key)...)
+		tokens = append(tokens, m.buildExprTokens(e.Key, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte("]")})
 
 	case *hclsyntax.FunctionCallExpr:
@@ -1246,7 +1235,7 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 			if i > 0 {
 				tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComma, Bytes: []byte(", ")})
 			}
-			tokens = append(tokens, m.buildExprTokens(arg)...)
+			tokens = append(tokens, m.buildExprTokens(arg, src)...)
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte(")")})
 
@@ -1267,29 +1256,29 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("in")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, m.buildExprTokens(e.CollExpr)...)
+		tokens = append(tokens, m.buildExprTokens(e.CollExpr, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenColon, Bytes: []byte(":")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		if e.KeyExpr != nil {
-			tokens = append(tokens, m.buildExprTokens(e.KeyExpr)...)
+			tokens = append(tokens, m.buildExprTokens(e.KeyExpr, src)...)
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenFatArrow, Bytes: []byte(" => ")})
 		}
-		tokens = append(tokens, m.buildExprTokens(e.ValExpr)...)
+		tokens = append(tokens, m.buildExprTokens(e.ValExpr, src)...)
 		if e.Group {
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenEllipsis, Bytes: []byte("...")})
 		}
 		if e.CondExpr != nil {
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" if ")})
-			tokens = append(tokens, m.buildExprTokens(e.CondExpr)...)
+			tokens = append(tokens, m.buildExprTokens(e.CondExpr, src)...)
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte(closing)})
 
 	case *hclsyntax.BinaryOpExpr:
 		// Operators appear in for expression if clauses, e.g. timecmp(expires, plantimestamp()) > 0
-		tokens = append(tokens, m.buildExprTokens(e.LHS)...)
+		tokens = append(tokens, m.buildExprTokens(e.LHS, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" " + binaryOperators[e.Op] + " ")})
-		tokens = append(tokens, m.buildExprTokens(e.RHS)...)
+		tokens = append(tokens, m.buildExprTokens(e.RHS, src)...)
 
 	case *hclsyntax.UnaryOpExpr:
 		op := "!"
@@ -1297,26 +1286,49 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 			op = "-"
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(op)})
-		tokens = append(tokens, m.buildExprTokens(e.Val)...)
+		tokens = append(tokens, m.buildExprTokens(e.Val, src)...)
 
 	case *hclsyntax.ParenthesesExpr:
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOParen, Bytes: []byte("(")})
-		tokens = append(tokens, m.buildExprTokens(e.Expression)...)
+		tokens = append(tokens, m.buildExprTokens(e.Expression, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte(")")})
 
 	case *hclsyntax.ConditionalExpr:
-		tokens = append(tokens, m.buildExprTokens(e.Condition)...)
+		tokens = append(tokens, m.buildExprTokens(e.Condition, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenQuestion, Bytes: []byte(" ? ")})
-		tokens = append(tokens, m.buildExprTokens(e.TrueResult)...)
+		tokens = append(tokens, m.buildExprTokens(e.TrueResult, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenColon, Bytes: []byte(" : ")})
-		tokens = append(tokens, m.buildExprTokens(e.FalseResult)...)
+		tokens = append(tokens, m.buildExprTokens(e.FalseResult, src)...)
 
 	default:
-		// Fallback: try to serialize using the source range bytes from the original file
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComment, Bytes: []byte("/* UNKNOWN EXPR TYPE */")})
+		// Splats, template wraps and other nodes without a case: copy the
+		// source. Only synthesized nodes have no source, and they're all
+		// handled above, so the marker means a new synthesized type.
+		if raw := sourceTokens(expr, src); raw != nil {
+			return raw
+		}
+		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComment, Bytes: []byte(unknownExprMarker)})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("null")})
 	}
 
+	return tokens
+}
+
+// sourceTokens returns the tokens for expr as written in src, or nil when expr
+// has no source (it was built by the migrator, not parsed).
+func sourceTokens(expr hclsyntax.Expression, src []byte) hclwrite.Tokens {
+	r := expr.Range()
+	if r.Empty() || r.End.Byte > len(src) {
+		return nil
+	}
+	f, diags := hclwrite.ParseConfig(append([]byte("x = "), r.SliceBytes(src)...), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil
+	}
+	tokens := f.Body().GetAttribute("x").Expr().BuildTokens(nil)
+	if len(tokens) > 0 {
+		tokens[0].SpacesBefore = 0
+	}
 	return tokens
 }
 
