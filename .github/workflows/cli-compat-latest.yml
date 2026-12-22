@@ -1,0 +1,77 @@
+name: CLI Compatibility (latest)
+
+# The cli-compat job in ci.yml pins Terraform and OpenTofu so a new release
+# can't fail every open PR. This runs the same check against the latest
+# releases once a week and opens (or comments on) an issue when it fails, so
+# someone can fix tf-migrate or bump the pins on purpose.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly, Monday 08:00 UTC, after the other scheduled workflows.
+    - cron: "0 8 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  cli-compat:
+    name: CLI Compatibility (${{ matrix.cli }}, latest)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cli: [terraform, tofu]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ./go.mod
+          cache: true
+
+      - name: Setup Terraform
+        if: matrix.cli == 'terraform'
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: latest
+          terraform_wrapper: false
+
+      - name: Setup OpenTofu
+        if: matrix.cli == 'tofu'
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: latest
+          tofu_wrapper: false
+
+      - name: Build tf-migrate binary
+        run: make build
+
+      - name: Migrate and validate with ${{ matrix.cli }}
+        run: ./scripts/cli-compat.sh ${{ matrix.cli }}
+
+  report:
+    name: Report failure
+    needs: cli-compat
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Fix the CLI compatibility check against the latest Terraform or OpenTofu"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            printf 'Still failing: %s\n' "$RUN_URL" > body.md
+            gh issue comment "$existing" --body-file body.md
+          else
+            printf 'The weekly CLI compatibility run against the latest Terraform and OpenTofu releases failed: %s\n\nThe pinned check in ci.yml still passes, so open PRs are not affected. Fix tf-migrate for the new release, then bump the pinned versions in ci.yml.\n' "$RUN_URL" > body.md
+            gh issue create --title "$title" --body-file body.md
+          fi
