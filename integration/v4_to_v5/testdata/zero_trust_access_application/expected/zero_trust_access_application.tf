@@ -475,6 +475,22 @@ output "cftftest_minimal_client_id" {
   value = (cloudflare_zero_trust_access_application.minimal.saas_app == null ? 0 : 1) > 0 ? cloudflare_zero_trust_access_application.minimal.saas_app.client_id : null
 }
 
+# one() of the v4 block list returned the block or null. one() errors on the
+# v5 object, so it becomes the reference itself.
+output "cftftest_oidc_one_client_id" {
+  value = cloudflare_zero_trust_access_application.saas_oidc.saas_app.client_id
+}
+
+# A for expression over the v4 block list looped zero or one times. Over the
+# v5 object it would loop over attribute values, or error on null.
+output "cftftest_oidc_client_ids" {
+  value = [for s in (cloudflare_zero_trust_access_application.saas_oidc.saas_app == null ? [] : [cloudflare_zero_trust_access_application.saas_oidc.saas_app]) : s.client_id]
+}
+
+output "cftftest_minimal_client_ids" {
+  value = [for s in (cloudflare_zero_trust_access_application.minimal.saas_app == null ? [] : [cloudflare_zero_trust_access_application.minimal.saas_app]) : s.client_id if s.client_id != ""]
+}
+
 # Resource using v4 name option 1
 resource "cloudflare_zero_trust_access_application" "resourcename_opt1" {
   account_id                 = var.cloudflare_account_id

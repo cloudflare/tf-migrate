@@ -153,3 +153,88 @@ output "local"   { value = length(local.saas_app) }
 		}
 	}
 }
+
+// In v4, one(x.saas_app) returned the block or null, and a for expression over
+// x.saas_app looped zero or one times. In v5 the attribute is an object or
+// null: one() errors on both, and a for expression loops over the object's
+// attribute values (or errors on null). one() becomes the reference itself, and
+// the collection becomes the zero- or one-element list v4 had.
+func TestDropIndexAttributeOneAndFor(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.tf")
+	input := `resource "cloudflare_zero_trust_access_application" "app" {
+  account_id = var.account_id
+  type       = "saas"
+}
+
+resource "cloudflare_access_application" "legacy" {
+  account_id = var.account_id
+  type       = "self_hosted"
+}
+
+resource "cloudflare_zero_trust_access_application" "counted" {
+  count      = 2
+  account_id = var.account_id
+  type       = "saas"
+}
+
+resource "cloudflare_zero_trust_access_policy" "policy" {
+  dynamic "include" {
+    for_each = cloudflare_zero_trust_access_application.app.scim_config
+    content {
+      email = [include.value.remote_uri]
+    }
+  }
+}
+
+output "one"       { value = one(cloudflare_zero_trust_access_application.app.saas_app).client_id }
+output "one_whole" { value = one(cloudflare_access_application.legacy.saas_app) }
+output "one_count" { value = one(cloudflare_zero_trust_access_application.counted[1].scim_config) }
+output "one_loop"  { value = [for a in cloudflare_zero_trust_access_application.counted : one(a.cors_headers)] }
+output "for"       { value = [for s in cloudflare_zero_trust_access_application.app.saas_app : s.client_id] }
+output "for_if"    { value = [for s in cloudflare_zero_trust_access_application.app.landing_page_design : s.title if s.title != ""] }
+output "for_idx"   { value = [for i, s in cloudflare_zero_trust_access_application.app.saas_app : "${i}:${s.client_id}"] }
+output "for_map"   { value = { for s in cloudflare_zero_trust_access_application.app.saas_app : s.client_id => s.auth_type } }
+output "one_for"   { value = one([for s in cloudflare_zero_trust_access_application.app.cors_headers : s.max_age]) }
+output "methods"   { value = [for m in cloudflare_zero_trust_access_application.app.cors_headers[0].allowed_methods : lower(m)] }
+output "splat"     { value = one(cloudflare_zero_trust_access_application.counted[*].saas_app) }
+output "local"     { value = one(local.saas_app) }
+output "domain"    { value = [for d in cloudflare_zero_trust_access_application.app.self_hosted_domains : d] }
+`
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config{configDir: dir, sourceVersion: "v4", targetVersion: "v5"}
+	if _, err := applyGlobalPostprocessing(newTestLogger(), cfg, []string{path}); err != nil {
+		t.Fatalf("applyGlobalPostprocessing failed: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+
+	app := "cloudflare_zero_trust_access_application.app"
+	for _, want := range []string{
+		`for_each = (` + app + `.scim_config == null ? [] : [` + app + `.scim_config])`,
+		`value = ` + app + `.saas_app.client_id }`,
+		`value = cloudflare_zero_trust_access_application.legacy.saas_app }`,
+		`value = cloudflare_zero_trust_access_application.counted[1].scim_config }`,
+		`[for a in cloudflare_zero_trust_access_application.counted : a.cors_headers]`,
+		`[for s in (` + app + `.saas_app == null ? [] : [` + app + `.saas_app]) : s.client_id]`,
+		`[for s in (` + app + `.landing_page_design == null ? [] : [` + app + `.landing_page_design]) : s.title if s.title != ""]`,
+		`[for i, s in (` + app + `.saas_app == null ? [] : [` + app + `.saas_app]) : "${i}:${s.client_id}"]`,
+		`{ for s in (` + app + `.saas_app == null ? [] : [` + app + `.saas_app]) : s.client_id => s.auth_type }`,
+		`one([for s in (` + app + `.cors_headers == null ? [] : [` + app + `.cors_headers]) : s.max_age])`,
+		// Still lists in v5, or not a reference we can rewrite safely.
+		`[for m in ` + app + `.cors_headers.allowed_methods : lower(m)]`,
+		`value = one(cloudflare_zero_trust_access_application.counted[*].saas_app) }`,
+		`value = one(local.saas_app) }`,
+		`[for d in ` + app + `.self_hosted_domains : d]`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}

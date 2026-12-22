@@ -1535,7 +1535,7 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 	}
 	found := tfhcl.FindInstanceAttributeReferences(body, []byte(content), types, iterable(outputPath))
 	protected := findProtectedBlockRanges(content)
-	lengthCalls := findLengthCalls(body)
+	listUses := findWholeListUses(body)
 
 	type edit struct {
 		start, end int
@@ -1558,12 +1558,21 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 				}
 			}
 			if rename.DropIndex && end == f.NameRange.End.Byte {
-				// length() of a v4 block list was 0 or 1. On the v5 object it
-				// errors when the attribute is null and counts attributes
-				// otherwise, so swap in the null check it was standing in for.
+				// The v4 block list held zero or one blocks; the v5 attribute is
+				// an object or null. Rewrite list idioms on the whole attribute
+				// into what they returned in v4.
 				ref := content[f.Range.Start.Byte:f.NameRange.Start.Byte] + rename.NewAttribute
-				if call, ok := lengthCalls[[2]int{f.Range.Start.Byte, f.Range.End.Byte}]; ok && !strings.Contains(ref, "*") {
-					edits = append(edits, edit{call[0], call[1], "(" + ref + " == null ? 0 : 1)"})
+				if use, ok := listUses[[2]int{f.Range.Start.Byte, f.Range.End.Byte}]; ok && !strings.Contains(ref, "*") {
+					var text string
+					switch use.kind {
+					case "length": // errors on null, counts attributes otherwise
+						text = "(" + ref + " == null ? 0 : 1)"
+					case "one": // errors on an object or null
+						text = ref
+					case "iterate": // would loop over the object's attribute values
+						text = "(" + ref + " == null ? [] : [" + ref + "])"
+					}
+					edits = append(edits, edit{use.start, use.end, text})
 					used[i] = true
 					break
 				}
@@ -1589,18 +1598,38 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 	return content, applied
 }
 
-// findLengthCalls maps the byte range of the argument of each one-argument
-// length() call in body to the byte range of the whole call.
-func findLengthCalls(body *hclsyntax.Body) map[[2]int][2]int {
-	calls := make(map[[2]int][2]int)
+// listUse is a place where an expression is used as a whole list: the
+// argument of length() or one(), the collection of a for expression, or the
+// for_each of a dynamic block. start and end are the bytes to replace.
+type listUse struct {
+	kind       string // "length", "one", or "iterate"
+	start, end int
+}
+
+// findWholeListUses maps the byte range of each expression in body that is
+// used as a whole list to how it is used.
+func findWholeListUses(body *hclsyntax.Body) map[[2]int]listUse {
+	uses := make(map[[2]int]listUse)
+	add := func(kind string, e hclsyntax.Expression, whole hcl.Range) {
+		r := e.Range()
+		uses[[2]int{r.Start.Byte, r.End.Byte}] = listUse{kind, whole.Start.Byte, whole.End.Byte}
+	}
 	hclsyntax.VisitAll(body, func(n hclsyntax.Node) hcl.Diagnostics {
-		if c, ok := n.(*hclsyntax.FunctionCallExpr); ok && c.Name == "length" && len(c.Args) == 1 && !c.ExpandFinal {
-			arg, whole := c.Args[0].Range(), c.Range()
-			calls[[2]int{arg.Start.Byte, arg.End.Byte}] = [2]int{whole.Start.Byte, whole.End.Byte}
+		switch n := n.(type) {
+		case *hclsyntax.FunctionCallExpr:
+			if (n.Name == "length" || n.Name == "one") && len(n.Args) == 1 && !n.ExpandFinal {
+				add(n.Name, n.Args[0], n.Range())
+			}
+		case *hclsyntax.ForExpr:
+			add("iterate", n.CollExpr, n.CollExpr.Range())
+		case *hclsyntax.Block:
+			if fe, ok := n.Body.Attributes["for_each"]; ok && n.Type == "dynamic" {
+				add("iterate", fe.Expr, fe.Expr.Range())
+			}
 		}
 		return nil
 	})
-	return calls
+	return uses
 }
 
 // firstIndexPattern matches a [0] or .0 index right after an attribute name.
