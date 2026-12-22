@@ -467,3 +467,9 @@ output "cftftest_oidc_client_id" {
 output "cftftest_cors_allowed_methods" {
   value = cloudflare_zero_trust_access_application.complex_nested.cors_headers[0].allowed_methods
 }
+
+# A v4 guard for apps without a saas_app block. length() errors on the null
+# v5 attribute, so it becomes a null check.
+output "cftftest_minimal_client_id" {
+  value = length(cloudflare_zero_trust_access_application.minimal.saas_app) > 0 ? cloudflare_zero_trust_access_application.minimal.saas_app[0].client_id : null
+}
