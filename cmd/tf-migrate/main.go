@@ -18,6 +18,7 @@ import (
 
 	"github.com/cloudflare/tf-migrate/internal"
 	"github.com/cloudflare/tf-migrate/internal/accesspolicyphase"
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 	"github.com/cloudflare/tf-migrate/internal/logger"
 	"github.com/cloudflare/tf-migrate/internal/pipeline"
 	"github.com/cloudflare/tf-migrate/internal/registry"
@@ -71,7 +72,7 @@ This tool provides automated transformations for:
 - Attribute migrations
 - Import generation for new resources
 - Moved blocks for resource renames`,
-		Example: `  # Migrate all .tf files in current directory
+		Example: `  # Migrate all .tf and .tofu files in current directory
   tf-migrate migrate
 
   # Migrate specific directory
@@ -432,7 +433,7 @@ func targetProviderVersion(targetVersion string) (string, bool) {
 	return "", false
 }
 
-// updateProviderVersionConstraint scans all .tf files for a required_providers
+// updateProviderVersionConstraint scans all .tf and .tofu files for a required_providers
 // block containing cloudflare/cloudflare and updates the version constraint to
 // match the target provider version. Prints next-step instructions if updated.
 func updateProviderVersionConstraint(log hclog.Logger, cfg config, diags hcl.Diagnostics) error {
@@ -905,7 +906,7 @@ func runPhaseOne(log hclog.Logger, cfg config, phaseOneResources map[string][]st
 	fmt.Println()
 	fmt.Println("Next steps:")
 	fmt.Println()
-	fmt.Println("  1. Commit and push the modified .tf files.")
+	fmt.Println("  1. Commit and push the modified .tf and .tofu files.")
 	fmt.Println("     Run terraform plan and apply using the current (v4) provider.")
 	fmt.Println("     Terraform will process the removed {} blocks")
 	fmt.Println("     and drop the old state entries without destroying any infrastructure.")
@@ -1045,11 +1046,11 @@ func processConfigFiles(log hclog.Logger, p *pipeline.Pipeline, cfg config) (map
 
 	files, aliases, err := findTerraformFilesWithAliases(cfg.configDir, cfg.recursive, cfg.exclude)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list .tf files: %w", err)
+		return nil, nil, fmt.Errorf("failed to list .tf and .tofu files: %w", err)
 	}
 
 	if len(files) == 0 {
-		fmt.Printf("No .tf files found in %s\n", cfg.configDir)
+		fmt.Printf("No .tf or .tofu files found in %s\n", cfg.configDir)
 		return nil, nil, nil
 	}
 
@@ -1906,7 +1907,7 @@ func findTerraformFiles(dir string) ([]string, error) {
 	return findTerraformFilesWithRecursion(dir, false, nil)
 }
 
-// findTerraformFilesWithRecursion returns the .tf files under dir, listing
+// findTerraformFilesWithRecursion returns the .tf and .tofu files under dir, listing
 // each file once even when it is reachable through several paths. See
 // findTerraformFilesWithAliases.
 func findTerraformFilesWithRecursion(dir string, recursive bool, exclude []string) ([]string, error) {
@@ -1914,7 +1915,7 @@ func findTerraformFilesWithRecursion(dir string, recursive bool, exclude []strin
 	return files, err
 }
 
-// findTerraformFilesWithAliases returns the .tf files under dir with each
+// findTerraformFilesWithAliases returns the .tf and .tofu files under dir with each
 // real file listed once, plus, for each listed path, the other paths
 // (symlinks) that resolve to the same file.
 //
@@ -2021,7 +2022,7 @@ func listTerraformFiles(dir string, recursive bool, exclude []string) ([]string,
 				continue
 			}
 			files = append(files, subFiles...)
-		} else if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".tf") {
+		} else if !entry.IsDir() && configfiles.IsConfigFile(entry.Name()) {
 			files = append(files, path)
 		}
 	}

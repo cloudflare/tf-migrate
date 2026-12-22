@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal/accesspolicyphase"
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 )
 
 // accessPolicyDir is a directory with application-scoped Access policies.
@@ -391,7 +392,7 @@ func looksLikeRoot(dir string) bool {
 			return true
 		}
 	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, _ := configfiles.Glob(dir)
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
 		if err != nil {
@@ -434,7 +435,7 @@ func printPolicyReferences(refs []string) {
 // restoredPolicyNames returns the app-scoped policies step 4 would restore
 // in dir: present once the phase-1 comments are removed, absent now.
 func restoredPolicyNames(dir string) []string {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, _ := configfiles.Glob(dir)
 	names := func(src string) map[string]bool {
 		out := map[string]bool{}
 		f, diags := hclwrite.ParseConfig([]byte(src), "x.tf", hcl.InitialPos)

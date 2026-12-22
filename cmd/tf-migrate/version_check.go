@@ -119,7 +119,7 @@ func isCloudflareProviderAddress(label string) bool {
 	return cloudflareProviderAddresses[strings.ToLower(label)]
 }
 
-// parseVersionFromRequiredProviders scans all .tf files for the required_providers
+// parseVersionFromRequiredProviders scans all .tf and .tofu files for the required_providers
 // block and extracts the cloudflare provider version constraint.
 // Returns the version constraint string and the file path where it was found.
 func parseVersionFromRequiredProviders(cfg config) (versionConstraint, sourceFile string, err error) {
