@@ -60,6 +60,8 @@ The [Resource Support by Provider Version](#resource-support-by-provider-version
 
 `cloudflare_byo_ip_prefix` is left out of the table above entirely rather than counted as a failure: it requires a real BGP-announced IP prefix, which no test environment has — it's N/A at every version, for every source version, unrelated to any of this.
 
+`cloudflare_hostname_tls_setting` is also left out of the table above. No target version can upgrade its v4 state, so it needs a state rm and an import at every version (footnote 9 under [Resource Support by Provider Version](#resource-support-by-provider-version)).
+
 > **Empirically confirmed, not just inferred:** we live-tested a direct v4.52.5 → v5.19.1 migration of `cloudflare_ruleset` and `cloudflare_api_token` against real Cloudflare infrastructure. `ruleset` applied with zero references to `asset_name`/`content_converter` anywhere in plan, apply, or error output. The only failure was the already-known, already-documented `api_token` swap bug above — confirming it's unrelated to v4 source version.
 
 ### Prerequisites
@@ -113,6 +115,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | | `cloudflare_email_routing_rule` | `cloudflare_email_routing_rule` | resource |
 | | `cloudflare_email_routing_catch_all` | `cloudflare_email_routing_catch_all` | resource |
 | **Healthchecks** | `cloudflare_healthcheck` | `cloudflare_healthcheck` | resource |
+| **Hostname TLS Settings** | `cloudflare_hostname_tls_setting` | `cloudflare_hostname_tls_setting` | resource ⚠ |
 | **Hyperdrive** | `cloudflare_hyperdrive_config` | `cloudflare_hyperdrive_config` | resource |
 | **IP Access Rules** | `cloudflare_access_rule` | `cloudflare_access_rule` | resource |
 | **Leaked Credentials** | `cloudflare_leaked_credential_check` | `cloudflare_leaked_credential_check` | resource |
@@ -224,6 +227,7 @@ Every resource above except `cloudflare_total_tls` and the Email Routing resourc
 | **DNS** | `cloudflare_record` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_zone_dnssec` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Healthchecks** | `cloudflare_healthcheck` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Hostname TLS Settings** | `cloudflare_hostname_tls_setting` | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ | ❌⁹ |
 | **Hyperdrive** | `cloudflare_hyperdrive_config` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **IP Access Rules** | `cloudflare_access_rule` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Leaked Credentials** | `cloudflare_leaked_credential_check` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -302,6 +306,7 @@ Every resource above except `cloudflare_total_tls` and the Email Routing resourc
 6. `service_mode_v2` schema gained new fields at v5.23.0; upgrading state written by earlier providers fails. Not yet root-caused upstream. Passes at v5.29.0 and later.
 7. Before v5.30.0 the provider can't upgrade v4 state for an address map with `ips` and plans a replacement when `ips` or `memberships` change ([provider #7299](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299)); v5.30.0 upgrades the state and updates both in place. Excluded from the matrix before v5.30.0. The e2e fixture is an address map with no IPs or memberships. See [`internal/resources/address_map/README.md`](internal/resources/address_map/README.md).
 8. ✅ covers configs written with `cloudflare_worker_domain`. tf-migrate also migrates the plural v4 alias `cloudflare_workers_domain` and writes a `moved {}` block for it, but no released v5 provider, up to and including v5.30.0, can move state from that name: the resource's `MoveState` only accepts `cloudflare_worker_domain`, so plan fails on the alias's `moved {}` block until the provider accepts both names. tf-migrate warns about each such block with a `removed {}` plus `import {}` workaround; see [DIAGNOSTICS.md](DIAGNOSTICS.md#action-required-replace-the-moved-block-for-cloudflare_workers_custom_domain). This comes from reading the provider source, not from a live run.
+9. The v5 provider can't upgrade v4 state for this resource (the state upgrader is the same in v5.19.0 and v5.30.0). It reads v4 state with the v5 schema, so the string `value` doesn't decode as a dynamic value and `setting_id` comes out empty. Each resource needs a `terraform state rm` and an `import {}` with v5, so the matrix excludes it. See [`internal/resources/hostname_tls_setting/README.md`](internal/resources/hostname_tls_setting/README.md).
 
 </details>
 
