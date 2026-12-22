@@ -86,7 +86,9 @@ jobs:
   # Migrates a small v4 config end to end with each CLI, so a Terraform vs.
   # OpenTofu difference (like the lock file address in #299) fails here
   # instead of in a user's terminal. No Cloudflare credentials needed.
-  # Both CLIs float to their latest release on purpose, to catch breaks early.
+  # Both CLIs are pinned so a new release can't turn every open PR red. Bump
+  # them on purpose; cli-compat-latest.yml runs the same check against the
+  # latest releases weekly and opens an issue when one breaks.
   cli-compat:
     name: CLI Compatibility (${{ matrix.cli }})
     runs-on: ubuntu-latest
@@ -95,7 +97,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cli: [terraform, tofu]
+        include:
+          - cli: terraform
+            version: "1.17.3"
+          - cli: tofu
+            version: "1.13.12"
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -110,12 +116,14 @@ jobs:
         if: matrix.cli == 'terraform'
         uses: hashicorp/setup-terraform@v4
         with:
+          terraform_version: ${{ matrix.version }}
           terraform_wrapper: false
 
       - name: Setup OpenTofu
         if: matrix.cli == 'tofu'
         uses: opentofu/setup-opentofu@v2
         with:
+          tofu_version: ${{ matrix.version }}
           tofu_wrapper: false
 
       - name: Build tf-migrate binary
