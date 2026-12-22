@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -229,7 +230,7 @@ func StateOf(dir string) State {
 	return NoRecord
 }
 
-// Scan returns the app-scoped policies in dir's .tf files that the phased
+// Scan returns the app-scoped policies in dir's .tf and .tofu files that the phased
 // flow migrates, and a message for each one it leaves on the manual path.
 //
 // It decides per application, all or nothing: the v5 step writes the
@@ -241,7 +242,7 @@ func StateOf(dir string) State {
 // (CheckApps) catches those before step 2. Policies whose application the
 // check skipped (--skip-app) take the manual path.
 func Scan(dir string) ([]Policy, []string, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, err := configfiles.Glob(dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -310,13 +311,13 @@ func Scan(dir string) ([]Policy, []string, error) {
 	return policies, manual, nil
 }
 
-// References returns "file:line (ref)" for each line in dir's .tf files that
+// References returns "file:line (ref)" for each line in dir's .tf and .tofu files that
 // refers to one of policies outside its own block, ignoring comments, the
 // record and moved blocks (a moved block whose target is gone plans fine).
 // Step 2 removes the policies from config, so these references would fail
 // the plan. A reference from an import block is labeled as such.
 func References(dir string, policies []Policy) []string {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, _ := configfiles.Glob(dir)
 	sort.Strings(paths)
 	var out []string
 	for _, path := range paths {
