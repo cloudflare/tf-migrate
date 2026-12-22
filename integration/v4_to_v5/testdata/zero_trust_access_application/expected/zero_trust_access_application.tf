@@ -464,6 +464,11 @@ output "cftftest_oidc_client_id" {
   value = cloudflare_zero_trust_access_application.saas_oidc.saas_app.client_id
 }
 
+# cors_headers gets the same block-to-attribute conversion.
+output "cftftest_cors_allowed_methods" {
+  value = cloudflare_zero_trust_access_application.complex_nested.cors_headers.allowed_methods
+}
+
 # Resource using v4 name option 1
 resource "cloudflare_zero_trust_access_application" "resourcename_opt1" {
   account_id                 = var.cloudflare_account_id

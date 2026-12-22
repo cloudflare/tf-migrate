@@ -37,10 +37,10 @@ func (m *V4ToV5Migrator) CanHandle(resourceType string) bool {
 		resourceType == "cloudflare_zero_trust_access_application"
 }
 
-// GetAttributeRenames drops the [0] index from references to saas_app and
-// scim_config, which were blocks in v4 and are single nested attributes in
-// v5. A reference like saas_app[0].auth_type would otherwise pass validate
-// and fail at plan.
+// GetAttributeRenames drops the [0] index from references to saas_app,
+// scim_config, cors_headers, and landing_page_design, which were blocks in v4
+// and are single nested attributes in v5. A reference like
+// saas_app[0].auth_type would otherwise fail after migration.
 //
 // shortcut: only top-level blocks are unwrapped; a reference through a nested
 // block (saas_app[0].refresh_token_options[0]) keeps its inner index. Extend
@@ -50,6 +50,8 @@ func (m *V4ToV5Migrator) GetAttributeRenames() []transform.AttributeRename {
 	return []transform.AttributeRename{
 		{ResourceType: v5Type, OldAttribute: "saas_app", NewAttribute: "saas_app", DropIndex: true},
 		{ResourceType: v5Type, OldAttribute: "scim_config", NewAttribute: "scim_config", DropIndex: true},
+		{ResourceType: v5Type, OldAttribute: "cors_headers", NewAttribute: "cors_headers", DropIndex: true},
+		{ResourceType: v5Type, OldAttribute: "landing_page_design", NewAttribute: "landing_page_design", DropIndex: true},
 	}
 }
 
