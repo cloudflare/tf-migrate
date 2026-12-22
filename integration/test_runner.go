@@ -180,7 +180,7 @@ func (r *TestRunner) compareDirectories(expectedDir, actualDir string) error {
 			if err := r.compareJSONFiles(expectedFile, actualFile); err != nil {
 				errors = append(errors, fmt.Sprintf("%s: %v", entry.Name(), err))
 			}
-		case ".tf":
+		case ".tf", ".tofu":
 			if err := r.compareTextFiles(expectedFile, actualFile); err != nil {
 				errors = append(errors, fmt.Sprintf("%s: %v", entry.Name(), err))
 			}
@@ -249,8 +249,8 @@ func (r *TestRunner) compareTextFiles(expectedFile, actualFile string) error {
 		return fmt.Errorf("reading actual file: %w", err)
 	}
 
-	// For .tf files, normalize using HCL formatting to handle map ordering differences
-	if filepath.Ext(expectedFile) == ".tf" {
+	// For .tf and .tofu files, normalize using HCL formatting to handle map ordering differences
+	if ext := filepath.Ext(expectedFile); ext == ".tf" || ext == ".tofu" {
 		expected = normalizeHCL(expected)
 		actual = normalizeHCL(actual)
 	}

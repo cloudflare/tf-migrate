@@ -139,3 +139,19 @@ func TestAPITokenPermissionGroups(t *testing.T) {
 		},
 	})
 }
+
+// OpenTofu reads .tofu files as well as .tf, and loads main.tofu in place of
+// a same-named main.tf. Both get migrated: tofu reads one, terraform the other.
+func TestTofuFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping integration tests in short mode")
+	}
+	runner, err := integration.NewTestRunner("v4", "v5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Config-only: the live E2E runner provisions from testdata/*.tf, and
+	// would apply main.tf's record without knowing main.tofu duplicates it.
+	runner.TestDataPath = filepath.Join(runner.BaseDir, "fixtures")
+	runner.RunTest(t, integration.TestCase{Resource: "tofu_files"})
+}

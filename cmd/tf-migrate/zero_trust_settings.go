@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 	"github.com/cloudflare/tf-migrate/internal/zerotrustsettings"
 	"github.com/spf13/cobra"
 )
@@ -37,7 +37,7 @@ Run in each module directory before the first v5 apply; no state or API is chang
 			if directory == "" {
 				directory = "."
 			}
-			paths, err := filepath.Glob(filepath.Join(directory, "*.tf"))
+			paths, err := configfiles.Glob(directory)
 			if err != nil {
 				return err
 			}
