@@ -85,3 +85,71 @@ output "other"     { value = cloudflare_zero_trust_access_application.saas.domai
 		t.Errorf("index left on a reference:\n%s", got)
 	}
 }
+
+// A v4 guard like length(x.saas_app) > 0 counted a block list of zero or one
+// items. In v5 the attribute is a nullable object, and length() errors on null,
+// so the guard becomes a null check.
+func TestDropIndexAttributeLengthGuards(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.tf")
+	input := `resource "cloudflare_zero_trust_access_application" "app" {
+  account_id = var.account_id
+  type       = "self_hosted"
+}
+
+resource "cloudflare_access_application" "legacy" {
+  account_id = var.account_id
+  type       = "self_hosted"
+}
+
+resource "cloudflare_zero_trust_access_application" "counted" {
+  count      = 2
+  account_id = var.account_id
+  type       = "saas"
+}
+
+output "guard"   { value = length(cloudflare_zero_trust_access_application.app.saas_app) > 0 ? cloudflare_zero_trust_access_application.app.saas_app[0].client_id : null }
+output "legacy"  { value = length(cloudflare_access_application.legacy.saas_app) == 0 }
+output "counted" { value = length(cloudflare_zero_trust_access_application.counted[1].saas_app) }
+output "for"     { value = [for a in cloudflare_zero_trust_access_application.counted : a.saas_app[0].client_id if length(a.saas_app) > 0] }
+output "scim"    { value = length(cloudflare_zero_trust_access_application.app.scim_config) }
+output "cors"    { value = length( cloudflare_zero_trust_access_application.app.cors_headers ) }
+output "landing" { value = length(cloudflare_zero_trust_access_application.app.landing_page_design) }
+output "methods" { value = length(cloudflare_zero_trust_access_application.app.cors_headers[0].allowed_methods) }
+output "splat"   { value = length(cloudflare_zero_trust_access_application.counted[*].saas_app) }
+output "domain"  { value = length(cloudflare_zero_trust_access_application.app.domain) }
+output "local"   { value = length(local.saas_app) }
+`
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config{configDir: dir, sourceVersion: "v4", targetVersion: "v5"}
+	if _, err := applyGlobalPostprocessing(newTestLogger(), cfg, []string{path}); err != nil {
+		t.Fatalf("applyGlobalPostprocessing failed: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+
+	for _, want := range []string{
+		`value = (cloudflare_zero_trust_access_application.app.saas_app == null ? 0 : 1) > 0 ? cloudflare_zero_trust_access_application.app.saas_app.client_id : null }`,
+		`value = (cloudflare_zero_trust_access_application.legacy.saas_app == null ? 0 : 1) == 0 }`,
+		`value = (cloudflare_zero_trust_access_application.counted[1].saas_app == null ? 0 : 1) }`,
+		`a.saas_app.client_id if (a.saas_app == null ? 0 : 1) > 0]`,
+		`value = (cloudflare_zero_trust_access_application.app.scim_config == null ? 0 : 1) }`,
+		`value = (cloudflare_zero_trust_access_application.app.cors_headers == null ? 0 : 1) }`,
+		`value = (cloudflare_zero_trust_access_application.app.landing_page_design == null ? 0 : 1) }`,
+		// Not a guard on the attribute itself, or not one we can rewrite safely.
+		`value = length(cloudflare_zero_trust_access_application.app.cors_headers.allowed_methods) }`,
+		`value = length(cloudflare_zero_trust_access_application.counted[*].saas_app) }`,
+		`value = length(cloudflare_zero_trust_access_application.app.domain) }`,
+		`value = length(local.saas_app) }`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}

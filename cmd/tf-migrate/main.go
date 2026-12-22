@@ -1627,6 +1627,7 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 	}
 	found := tfhcl.FindInstanceAttributeReferences(body, []byte(content), types, iterable(outputPath))
 	protected := findProtectedBlockRanges(content)
+	lengthCalls := findLengthCalls(body)
 
 	type edit struct {
 		start, end int
@@ -1646,6 +1647,17 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 			if rename.DropIndex {
 				if m := firstIndexPattern.FindStringIndex(content[end:]); m != nil {
 					end += m[1]
+				}
+			}
+			if rename.DropIndex && end == f.NameRange.End.Byte {
+				// length() of a v4 block list was 0 or 1. On the v5 object it
+				// errors when the attribute is null and counts attributes
+				// otherwise, so swap in the null check it was standing in for.
+				ref := content[f.Range.Start.Byte:f.NameRange.Start.Byte] + rename.NewAttribute
+				if call, ok := lengthCalls[[2]int{f.Range.Start.Byte, f.Range.End.Byte}]; ok && !strings.Contains(ref, "*") {
+					edits = append(edits, edit{call[0], call[1], "(" + ref + " == null ? 0 : 1)"})
+					used[i] = true
+					break
 				}
 			}
 			if rename.OldAttribute == rename.NewAttribute && end == f.NameRange.End.Byte {
@@ -1693,6 +1705,20 @@ func templateInterpolationEnd(content string, start, end int) int {
 		return -1
 	}
 	return end + len(rest) - len(trimmed) + 1
+}
+
+// findLengthCalls maps the byte range of the argument of each one-argument
+// length() call in body to the byte range of the whole call.
+func findLengthCalls(body *hclsyntax.Body) map[[2]int][2]int {
+	calls := make(map[[2]int][2]int)
+	hclsyntax.VisitAll(body, func(n hclsyntax.Node) hcl.Diagnostics {
+		if c, ok := n.(*hclsyntax.FunctionCallExpr); ok && c.Name == "length" && len(c.Args) == 1 && !c.ExpandFinal {
+			arg, whole := c.Args[0].Range(), c.Range()
+			calls[[2]int{arg.Start.Byte, arg.End.Byte}] = [2]int{whole.Start.Byte, whole.End.Byte}
+		}
+		return nil
+	})
+	return calls
 }
 
 // firstIndexPattern matches a [0] or .0 index right after an attribute name.
