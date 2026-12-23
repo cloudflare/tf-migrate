@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -182,7 +183,7 @@ Uses the global flags --config-dir and --resources to determine what to migrate.
 	cmd.Flags().StringVar(&cfg.outputDir, "output-dir", "", "Output directory for migrated configuration files (default: in-place)")
 	cmd.Flags().BoolVar(&cfg.backup, "backup", true, "Create backup of original files before migration")
 	cmd.Flags().BoolVar(&cfg.recursive, "recursive", false, "Recursively process subdirectories (useful for module structures)")
-	cmd.Flags().StringSliceVar(&cfg.exclude, "exclude", []string{}, "Directories to exclude from migration (relative to config-dir, can be specified multiple times)")
+	cmd.Flags().StringSliceVar(&cfg.exclude, "exclude", []string{}, "Directories to exclude from migration: a name matches at any depth (modules), a path is relative to config-dir (states/prod); wildcards allowed; can be specified multiple times")
 	cmd.Flags().StringVar(&cfg.targetProviderVersion, "target-provider-version", "", "Explicit provider version to set in required_providers (e.g. 5.19.0-beta.3); skips GitHub API lookup")
 
 	// --no-backup is a convenience alias for --backup=false
@@ -2013,8 +2014,15 @@ func isSymlink(path string) bool {
 }
 
 func listTerraformFiles(dir string, recursive bool, exclude []string) ([]string, error) {
+	return listTerraformFilesUnder(dir, "", recursive, exclude)
+}
+
+// listTerraformFilesUnder lists the .tf files in root/rel, where rel is the
+// directory's path relative to root ("" for root itself).
+func listTerraformFilesUnder(root, rel string, recursive bool, exclude []string) ([]string, error) {
 	var files []string
 
+	dir := filepath.Join(root, rel)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -2023,12 +2031,12 @@ func listTerraformFiles(dir string, recursive bool, exclude []string) ([]string,
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		if entry.IsDir() && recursive {
-			// Check if this directory should be excluded
-			if shouldExclude(entry.Name(), exclude) {
+			subRel := filepath.Join(rel, entry.Name())
+			if shouldExclude(subRel, exclude) {
 				continue
 			}
 			// Recursively search subdirectories
-			subFiles, err := listTerraformFiles(path, recursive, exclude)
+			subFiles, err := listTerraformFilesUnder(root, subRel, recursive, exclude)
 			if err != nil {
 				// Log the error but continue processing other directories
 				continue
@@ -2042,15 +2050,26 @@ func listTerraformFiles(dir string, recursive bool, exclude []string) ([]string,
 	return files, nil
 }
 
-// shouldExclude checks if a directory name matches any of the exclusion patterns
-func shouldExclude(dirName string, exclude []string) bool {
+// shouldExclude reports whether the directory at relPath (relative to the
+// config dir) matches an --exclude pattern. A pattern without a path
+// separator matches the directory's name at any depth (e.g. "modules"); a
+// pattern with one matches the path from the config dir (e.g.
+// "states/40-zero-trust" or "states/*"). Both forms accept filepath.Match
+// wildcards.
+func shouldExclude(relPath string, exclude []string) bool {
+	relPath = filepath.ToSlash(filepath.Clean(relPath))
+	name := path.Base(relPath)
 	for _, pattern := range exclude {
-		// Support both exact match and wildcard patterns
-		if matched, _ := filepath.Match(pattern, dirName); matched {
+		pattern = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(pattern)), "/")
+		pattern = strings.TrimPrefix(pattern, "./")
+		target := relPath
+		if !strings.Contains(pattern, "/") {
+			target = name
+		}
+		if pattern == target {
 			return true
 		}
-		// Also check for exact match
-		if pattern == dirName {
+		if matched, _ := path.Match(pattern, target); matched {
 			return true
 		}
 	}
