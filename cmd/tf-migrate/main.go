@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -182,7 +183,7 @@ Uses the global flags --config-dir and --resources to determine what to migrate.
 	cmd.Flags().StringVar(&cfg.outputDir, "output-dir", "", "Output directory for migrated configuration files (default: in-place)")
 	cmd.Flags().BoolVar(&cfg.backup, "backup", true, "Create backup of original files before migration")
 	cmd.Flags().BoolVar(&cfg.recursive, "recursive", false, "Recursively process subdirectories (useful for module structures)")
-	cmd.Flags().StringSliceVar(&cfg.exclude, "exclude", []string{}, "Directories to exclude from migration (relative to config-dir, can be specified multiple times)")
+	cmd.Flags().StringSliceVar(&cfg.exclude, "exclude", []string{}, "Directories to exclude from migration: a name matches at any depth (modules), a path is relative to config-dir (states/prod); wildcards allowed; can be specified multiple times")
 	cmd.Flags().StringVar(&cfg.targetProviderVersion, "target-provider-version", "", "Explicit provider version to set in required_providers (e.g. 5.19.0-beta.3); skips GitHub API lookup")
 
 	// --no-backup is a convenience alias for --backup=false
@@ -375,6 +376,15 @@ func runFullMigration(log hclog.Logger, cfg config) error {
 		_, allDiagnostics, err = processConfigFiles(log, configPipeline, cfg)
 		if err != nil {
 			return fmt.Errorf("failed to process configuration files: %w", err)
+		}
+		if !cfg.dryRun {
+			outDir := cfg.outputDir
+			if outDir == "" {
+				outDir = cfg.configDir
+			}
+			if files, aliases, err := findTerraformFilesWithAliases(outDir, cfg.recursive, cfg.exclude); err == nil {
+				allDiagnostics = append(allDiagnostics, scanRemovedResourceReferences(log, files, aliases, phaseOneTypes(cfg), false)...)
+			}
 		}
 	}
 	log.Debug("Finished processing configuration files")
@@ -900,12 +910,28 @@ func runPhaseOne(log hclog.Logger, cfg config, phaseOneResources map[string][]st
 		return nil
 	}
 
+	// References to the commented-out resources now fail the v4 plan. They
+	// are shown even with --quiet: the next steps tell the user to remove
+	// them, and a re-run goes to phase 2 without listing them again.
+	var refDiags hcl.Diagnostics
+	if files, aliases, err := findTerraformFilesWithAliases(cfg.configDir, cfg.recursive, cfg.exclude); err == nil {
+		refDiags = scanRemovedResourceReferences(log, files, aliases, phaseOneTypes(cfg), true)
+	}
+	shown := cfg
+	shown.quiet = false
+	printDiagnostics(refDiags, shown)
+
 	fmt.Println()
 	fmt.Println("Phase 1 complete.")
 	fmt.Println()
 	fmt.Println("Next steps:")
 	fmt.Println()
-	fmt.Println("  1. Commit and push the modified .tf files.")
+	if len(refDiags) > 0 {
+		fmt.Println("  1. Remove the references listed above, or the plan fails.")
+		fmt.Println("     Commit and push the modified .tf files.")
+	} else {
+		fmt.Println("  1. Commit and push the modified .tf files.")
+	}
 	fmt.Println("     Run terraform plan and apply using the current (v4) provider.")
 	fmt.Println("     Terraform will process the removed {} blocks")
 	fmt.Println("     and drop the old state entries without destroying any infrastructure.")
@@ -2013,8 +2039,15 @@ func isSymlink(path string) bool {
 }
 
 func listTerraformFiles(dir string, recursive bool, exclude []string) ([]string, error) {
+	return listTerraformFilesUnder(dir, "", recursive, exclude)
+}
+
+// listTerraformFilesUnder lists the .tf files in root/rel, where rel is the
+// directory's path relative to root ("" for root itself).
+func listTerraformFilesUnder(root, rel string, recursive bool, exclude []string) ([]string, error) {
 	var files []string
 
+	dir := filepath.Join(root, rel)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -2023,12 +2056,12 @@ func listTerraformFiles(dir string, recursive bool, exclude []string) ([]string,
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		if entry.IsDir() && recursive {
-			// Check if this directory should be excluded
-			if shouldExclude(entry.Name(), exclude) {
+			subRel := filepath.Join(rel, entry.Name())
+			if shouldExclude(subRel, exclude) {
 				continue
 			}
 			// Recursively search subdirectories
-			subFiles, err := listTerraformFiles(path, recursive, exclude)
+			subFiles, err := listTerraformFilesUnder(root, subRel, recursive, exclude)
 			if err != nil {
 				// Log the error but continue processing other directories
 				continue
@@ -2042,15 +2075,30 @@ func listTerraformFiles(dir string, recursive bool, exclude []string) ([]string,
 	return files, nil
 }
 
-// shouldExclude checks if a directory name matches any of the exclusion patterns
-func shouldExclude(dirName string, exclude []string) bool {
+// shouldExclude reports whether the directory at relPath (relative to the
+// config dir) matches an --exclude pattern. A pattern without a path
+// separator matches the directory's name at any depth (e.g. "modules" or
+// "modules/"); a pattern with one matches the path from the config dir (e.g.
+// "states/40-zero-trust", "./modules" or "states/*"). Both forms accept
+// path.Match wildcards.
+func shouldExclude(relPath string, exclude []string) bool {
+	relPath = filepath.ToSlash(filepath.Clean(relPath))
+	name := path.Base(relPath)
 	for _, pattern := range exclude {
-		// Support both exact match and wildcard patterns
-		if matched, _ := filepath.Match(pattern, dirName); matched {
+		// Decide whether the pattern is a path before cleaning it: Clean
+		// turns "./modules" into "modules". A trailing slash alone doesn't
+		// make it a path.
+		pattern = strings.TrimRight(filepath.ToSlash(pattern), "/")
+		anchored := strings.Contains(pattern, "/")
+		pattern = strings.TrimPrefix(path.Clean(pattern), "/")
+		target := name
+		if anchored {
+			target = relPath
+		}
+		if pattern == target {
 			return true
 		}
-		// Also check for exact match
-		if pattern == dirName {
+		if matched, _ := path.Match(pattern, target); matched {
 			return true
 		}
 	}
