@@ -270,3 +270,19 @@ func TestRemovedResourceReferencesSkipAccessPolicyRecord(t *testing.T) {
 	assert.NotContains(t, out, accesspolicyphase.RecordFile+":")
 	assert.NotContains(t, out, "remove references to resources phase 1 comments out")
 }
+
+// With --skip-phase-check after step 1, the record isn't frozen and still
+// refers to the policies the full migration replaces with removed blocks, so
+// the full migration reports those references.
+func TestRemovedResourceReferencesRecordAfterSkipPhaseCheck(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.tf"), []byte(phasedFixture), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "providers.tf"), []byte("provider \"cloudflare\" {}\n"), 0o600))
+	cfg := config{configDir: dir, sourceVersion: "v4", targetVersion: "v5", targetProviderVersion: "5.29.0", skipVersionCheck: true}
+
+	runWithAnswers(t, cfg) // step 1: record
+	cfg.skipPhaseCheck = true
+	out := runWithAnswers(t, cfg)
+	assert.Contains(t, out, "Action required: update references to resources the migration removed")
+	assert.Contains(t, out, "cloudflare_access_policy.allow  ("+filepath.Join(dir, accesspolicyphase.RecordFile)+":")
+}

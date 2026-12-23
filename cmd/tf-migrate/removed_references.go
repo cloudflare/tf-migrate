@@ -51,8 +51,11 @@ func phaseOneTypes(cfg config) phaseOneTypeCheck {
 // it is in declares the resource.
 //
 // removed and moved blocks are skipped: tf-migrate writes removed blocks for
-// these resources itself. So is the Access policy record file, which
-// tf-migrate rewrites in the same run. A reference in a directory with a file
+// these resources itself. In phase 1, so is the Access policy record file,
+// which tf-migrate rewrites in the same run. A full migration scans it: once
+// frozen it has no policy references, but run with --skip-phase-check after
+// step 1 it still refers to the policies now replaced by removed blocks. A
+// reference in a directory with a file
 // that fails to parse is skipped, since a declaration in that file can't be
 // ruled out.
 func scanRemovedResourceReferences(log hclog.Logger, files []string, aliases map[string][]string, isPhaseOne phaseOneTypeCheck, phase1 bool) hcl.Diagnostics {
@@ -70,7 +73,7 @@ func scanRemovedResourceReferences(log hclog.Logger, files []string, aliases map
 	sorted := append([]string(nil), files...)
 	sort.Strings(sorted)
 	for _, file := range sorted {
-		if filepath.Base(file) == accesspolicyphase.RecordFile {
+		if phase1 && filepath.Base(file) == accesspolicyphase.RecordFile {
 			continue
 		}
 		dirs := []string{filepath.Dir(file)}
