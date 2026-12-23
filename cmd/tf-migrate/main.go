@@ -377,6 +377,15 @@ func runFullMigration(log hclog.Logger, cfg config) error {
 		if err != nil {
 			return fmt.Errorf("failed to process configuration files: %w", err)
 		}
+		if !cfg.dryRun {
+			outDir := cfg.outputDir
+			if outDir == "" {
+				outDir = cfg.configDir
+			}
+			if files, err := findTerraformFilesWithRecursion(outDir, cfg.recursive, cfg.exclude); err == nil {
+				allDiagnostics = append(allDiagnostics, scanRemovedResourceReferences(log, files, phaseOneTypes(cfg), false)...)
+			}
+		}
 	}
 	log.Debug("Finished processing configuration files")
 	printDiagnostics(allDiagnostics, cfg)
@@ -901,12 +910,24 @@ func runPhaseOne(log hclog.Logger, cfg config, phaseOneResources map[string][]st
 		return nil
 	}
 
+	// References to the commented-out resources now fail the v4 plan.
+	var refDiags hcl.Diagnostics
+	if files, err := findTerraformFilesWithRecursion(cfg.configDir, cfg.recursive, cfg.exclude); err == nil {
+		refDiags = scanRemovedResourceReferences(log, files, phaseOneTypes(cfg), true)
+	}
+	printDiagnostics(refDiags, cfg)
+
 	fmt.Println()
 	fmt.Println("Phase 1 complete.")
 	fmt.Println()
 	fmt.Println("Next steps:")
 	fmt.Println()
-	fmt.Println("  1. Commit and push the modified .tf files.")
+	if len(refDiags) > 0 {
+		fmt.Println("  1. Remove the references listed above, or the plan fails.")
+		fmt.Println("     Commit and push the modified .tf files.")
+	} else {
+		fmt.Println("  1. Commit and push the modified .tf files.")
+	}
 	fmt.Println("     Run terraform plan and apply using the current (v4) provider.")
 	fmt.Println("     Terraform will process the removed {} blocks")
 	fmt.Println("     and drop the old state entries without destroying any infrastructure.")

@@ -262,3 +262,31 @@ once, through whichever path reaches it, so the shared file itself now holds
 the v5 configuration. Every other configuration that links to it sees the
 change. Before you commit, check that none of them still use the v4 provider.
 If any do, copy the file into this configuration instead of linking it.
+
+## Action required: remove references to resources phase 1 comments out
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zone_settings_override`, `cloudflare_workers_secret`, and
+any other resource migrated in two phases
+
+Phase 1 comments the resource out and adds a `removed` block. Any output,
+local, `depends_on` or `import` in the same module that still refers to it
+makes the v4 plan fail with `Reference to undeclared resource`. Each warning
+names the reference, file and line. Remove or comment out each one before you
+apply phase 1. After phase 2, point it at the resources that replace it: a
+`cloudflare_zone_settings_override.<name>` becomes one
+`cloudflare_zone_setting.<name>_<setting_id>` per setting.
+
+## Action required: update references to resources the migration removed
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zone_settings_override`, `cloudflare_workers_secret`, and
+any other resource migrated in two phases
+
+The full migration (phase 2, or `--skip-phase-check`) replaced or dropped the
+resource, but a reference to it is still in the module, so the plan fails with
+`Reference to undeclared resource`. Point each one at the resource that
+replaces it. An expression over the whole resource, such as `length()` or
+`.id`, has no single replacement and needs a decision.
