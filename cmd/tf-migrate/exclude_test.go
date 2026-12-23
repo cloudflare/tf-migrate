@@ -14,6 +14,7 @@ import (
 //	states/prod/main.tf
 //	states/zero-trust/main.tf
 //	modules/zero-trust/main.tf
+//	states/prod/modules/main.tf
 func newExcludeTree(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -22,6 +23,7 @@ func newExcludeTree(t *testing.T) string {
 		"states/prod/main.tf",
 		"states/zero-trust/main.tf",
 		"modules/zero-trust/main.tf",
+		"states/prod/modules/main.tf",
 	} {
 		path := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -39,6 +41,7 @@ func TestListTerraformFilesExclude(t *testing.T) {
 		"main.tf",
 		"modules/zero-trust/main.tf",
 		"states/prod/main.tf",
+		"states/prod/modules/main.tf",
 		"states/zero-trust/main.tf",
 	}
 	tests := []struct {
@@ -48,13 +51,17 @@ func TestListTerraformFilesExclude(t *testing.T) {
 	}{
 		{"none", nil, all},
 		// A name matches at any depth (the behaviour before paths were supported).
-		{"name", []string{"zero-trust"}, []string{"main.tf", "states/prod/main.tf"}},
-		{"name wildcard", []string{"zero-*"}, []string{"main.tf", "states/prod/main.tf"}},
+		{"name", []string{"zero-trust"}, []string{"main.tf", "states/prod/main.tf", "states/prod/modules/main.tf"}},
+		{"name wildcard", []string{"zero-*"}, []string{"main.tf", "states/prod/main.tf", "states/prod/modules/main.tf"}},
+		{"name at any depth", []string{"modules"}, []string{"main.tf", "states/prod/main.tf", "states/zero-trust/main.tf"}},
+		{"name with trailing slash", []string{"modules/"}, []string{"main.tf", "states/prod/main.tf", "states/zero-trust/main.tf"}},
 		// A path matches only that directory, relative to the config dir.
-		{"path", []string{"states/zero-trust"}, []string{"main.tf", "modules/zero-trust/main.tf", "states/prod/main.tf"}},
-		{"path with ./ and trailing slash", []string{"./states/zero-trust/"}, []string{"main.tf", "modules/zero-trust/main.tf", "states/prod/main.tf"}},
+		{"./ makes it a path", []string{"./modules"}, []string{"main.tf", "states/prod/main.tf", "states/prod/modules/main.tf", "states/zero-trust/main.tf"}},
+		{"path", []string{"states/zero-trust"}, []string{"main.tf", "modules/zero-trust/main.tf", "states/prod/main.tf", "states/prod/modules/main.tf"}},
+		{"path with ./ and trailing slash", []string{"./states/zero-trust/"}, []string{"main.tf", "modules/zero-trust/main.tf", "states/prod/main.tf", "states/prod/modules/main.tf"}},
 		{"path wildcard", []string{"states/*"}, []string{"main.tf", "modules/zero-trust/main.tf"}},
 		{"parent path excludes subtree", []string{"states"}, []string{"main.tf", "modules/zero-trust/main.tf"}},
+		{"nested path", []string{"states/prod/modules"}, []string{"main.tf", "modules/zero-trust/main.tf", "states/prod/main.tf", "states/zero-trust/main.tf"}},
 		{"path that does not exist", []string{"other/zero-trust"}, all},
 		{"several", []string{"modules", "states/prod"}, []string{"main.tf", "states/zero-trust/main.tf"}},
 	}

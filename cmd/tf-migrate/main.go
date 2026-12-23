@@ -2073,19 +2073,23 @@ func listTerraformFilesUnder(root, rel string, recursive bool, exclude []string)
 
 // shouldExclude reports whether the directory at relPath (relative to the
 // config dir) matches an --exclude pattern. A pattern without a path
-// separator matches the directory's name at any depth (e.g. "modules"); a
-// pattern with one matches the path from the config dir (e.g.
-// "states/40-zero-trust" or "states/*"). Both forms accept filepath.Match
-// wildcards.
+// separator matches the directory's name at any depth (e.g. "modules" or
+// "modules/"); a pattern with one matches the path from the config dir (e.g.
+// "states/40-zero-trust", "./modules" or "states/*"). Both forms accept
+// path.Match wildcards.
 func shouldExclude(relPath string, exclude []string) bool {
 	relPath = filepath.ToSlash(filepath.Clean(relPath))
 	name := path.Base(relPath)
 	for _, pattern := range exclude {
-		pattern = strings.TrimSuffix(filepath.ToSlash(filepath.Clean(pattern)), "/")
-		pattern = strings.TrimPrefix(pattern, "./")
-		target := relPath
-		if !strings.Contains(pattern, "/") {
-			target = name
+		// Decide whether the pattern is a path before cleaning it: Clean
+		// turns "./modules" into "modules". A trailing slash alone doesn't
+		// make it a path.
+		pattern = strings.TrimRight(filepath.ToSlash(pattern), "/")
+		anchored := strings.Contains(pattern, "/")
+		pattern = strings.TrimPrefix(path.Clean(pattern), "/")
+		target := name
+		if anchored {
+			target = relPath
 		}
 		if pattern == target {
 			return true
