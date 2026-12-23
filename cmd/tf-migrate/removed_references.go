@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
+	"github.com/cloudflare/tf-migrate/internal/accesspolicyphase"
 	"github.com/cloudflare/tf-migrate/internal/transform"
 )
 
@@ -44,70 +45,89 @@ func phaseOneTypes(cfg config) phaseOneTypeCheck {
 // comments the resource out, or the full migration replaces it, every such
 // reference fails with "Reference to undeclared resource".
 //
+// files and aliases are as returned by findTerraformFilesWithAliases: a file
+// symlinked into other directories is in each of them, so its declarations
+// count there too, and a reference in it is reported only when no directory
+// it is in declares the resource.
+//
 // removed and moved blocks are skipped: tf-migrate writes removed blocks for
-// these resources itself. A directory with a file that fails to parse is
-// skipped, since a declaration in that file can't be ruled out.
-func scanRemovedResourceReferences(log hclog.Logger, files []string, isPhaseOne phaseOneTypeCheck, phase1 bool) hcl.Diagnostics {
-	byDir := map[string][]string{}
-	for _, f := range files {
-		byDir[filepath.Dir(f)] = append(byDir[filepath.Dir(f)], f)
-	}
-	dirs := make([]string, 0, len(byDir))
-	for d := range byDir {
-		dirs = append(dirs, d)
-	}
-	sort.Strings(dirs)
-
+// these resources itself. So is the Access policy record file, which
+// tf-migrate rewrites in the same run. A reference in a directory with a file
+// that fails to parse is skipped, since a declaration in that file can't be
+// ruled out.
+func scanRemovedResourceReferences(log hclog.Logger, files []string, aliases map[string][]string, isPhaseOne phaseOneTypeCheck, phase1 bool) hcl.Diagnostics {
 	type ref struct {
 		addr string
 		rng  hcl.Range
 		file string
 	}
 
-	var diags hcl.Diagnostics
-	for _, dir := range dirs {
-		declared := map[string]bool{}
-		var refs []ref
-		parsed := true
-		for _, file := range byDir[dir] {
-			content, err := os.ReadFile(file)
-			if err != nil {
-				log.Warn("Failed to read file for removed-resource reference scan", "file", file, "error", err)
-				parsed = false
-				break
-			}
-			body, ok := parseSyntaxBody(log, content, file)
-			if !ok {
-				parsed = false
-				break
-			}
-			for _, b := range body.Blocks {
-				if b.Type == "resource" && len(b.Labels) == 2 {
-					declared[b.Labels[0]+"."+b.Labels[1]] = true
-				}
-			}
-			walkReferences(body, func(t hcl.Traversal) {
-				if len(t) < 2 || !isPhaseOne(t.RootName()) {
-					return
-				}
-				attr, ok := t[1].(hcl.TraverseAttr)
-				if !ok {
-					return
-				}
-				refs = append(refs, ref{addr: t.RootName() + "." + attr.Name, rng: t.SourceRange(), file: file})
-			})
-		}
-		if !parsed {
+	declared := map[string]map[string]bool{} // dir -> resource address
+	unparsed := map[string]bool{}            // dirs with a file that didn't parse
+	fileDirs := map[string][]string{}        // file -> every directory it is in
+	var refs []ref
+
+	sorted := append([]string(nil), files...)
+	sort.Strings(sorted)
+	for _, file := range sorted {
+		if filepath.Base(file) == accesspolicyphase.RecordFile {
 			continue
 		}
-		for _, r := range refs {
-			if declared[r.addr] {
+		dirs := []string{filepath.Dir(file)}
+		for _, alias := range aliases[file] {
+			dirs = append(dirs, filepath.Dir(alias))
+		}
+		fileDirs[file] = dirs
+
+		content, err := os.ReadFile(file)
+		var body *hclsyntax.Body
+		ok := err == nil
+		if err != nil {
+			log.Warn("Failed to read file for removed-resource reference scan", "file", file, "error", err)
+		} else {
+			body, ok = parseSyntaxBody(log, content, file)
+		}
+		if !ok {
+			for _, d := range dirs {
+				unparsed[d] = true
+			}
+			continue
+		}
+
+		for _, b := range body.Blocks {
+			if b.Type != "resource" || len(b.Labels) != 2 {
 				continue
 			}
-			rng := r.rng
-			rng.Filename = filepath.Base(r.file)
-			diags = append(diags, removedReferenceDiagnostic(r.addr, rng, r.file, phase1))
+			for _, d := range dirs {
+				if declared[d] == nil {
+					declared[d] = map[string]bool{}
+				}
+				declared[d][b.Labels[0]+"."+b.Labels[1]] = true
+			}
 		}
+		walkReferences(body, func(t hcl.Traversal) {
+			if len(t) < 2 || !isPhaseOne(t.RootName()) {
+				return
+			}
+			attr, ok := t[1].(hcl.TraverseAttr)
+			if !ok {
+				return
+			}
+			refs = append(refs, ref{addr: t.RootName() + "." + attr.Name, rng: t.SourceRange(), file: file})
+		})
+	}
+
+	var diags hcl.Diagnostics
+refs:
+	for _, r := range refs {
+		for _, d := range fileDirs[r.file] {
+			if unparsed[d] || declared[d][r.addr] {
+				continue refs
+			}
+		}
+		rng := r.rng
+		rng.Filename = filepath.Base(r.file)
+		diags = append(diags, removedReferenceDiagnostic(r.addr, rng, r.file, phase1))
 	}
 	return diags
 }

@@ -382,8 +382,8 @@ func runFullMigration(log hclog.Logger, cfg config) error {
 			if outDir == "" {
 				outDir = cfg.configDir
 			}
-			if files, err := findTerraformFilesWithRecursion(outDir, cfg.recursive, cfg.exclude); err == nil {
-				allDiagnostics = append(allDiagnostics, scanRemovedResourceReferences(log, files, phaseOneTypes(cfg), false)...)
+			if files, aliases, err := findTerraformFilesWithAliases(outDir, cfg.recursive, cfg.exclude); err == nil {
+				allDiagnostics = append(allDiagnostics, scanRemovedResourceReferences(log, files, aliases, phaseOneTypes(cfg), false)...)
 			}
 		}
 	}
@@ -910,12 +910,16 @@ func runPhaseOne(log hclog.Logger, cfg config, phaseOneResources map[string][]st
 		return nil
 	}
 
-	// References to the commented-out resources now fail the v4 plan.
+	// References to the commented-out resources now fail the v4 plan. They
+	// are shown even with --quiet: the next steps tell the user to remove
+	// them, and a re-run goes to phase 2 without listing them again.
 	var refDiags hcl.Diagnostics
-	if files, err := findTerraformFilesWithRecursion(cfg.configDir, cfg.recursive, cfg.exclude); err == nil {
-		refDiags = scanRemovedResourceReferences(log, files, phaseOneTypes(cfg), true)
+	if files, aliases, err := findTerraformFilesWithAliases(cfg.configDir, cfg.recursive, cfg.exclude); err == nil {
+		refDiags = scanRemovedResourceReferences(log, files, aliases, phaseOneTypes(cfg), true)
 	}
-	printDiagnostics(refDiags, cfg)
+	shown := cfg
+	shown.quiet = false
+	printDiagnostics(refDiags, shown)
 
 	fmt.Println()
 	fmt.Println("Phase 1 complete.")

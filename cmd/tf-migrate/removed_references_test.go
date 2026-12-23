@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cloudflare/tf-migrate/internal/accesspolicyphase"
 )
 
 func writeRefTree(t *testing.T, files map[string]string) string {
@@ -27,11 +29,11 @@ func writeRefTree(t *testing.T, files map[string]string) string {
 // relative to dir. Each warning's first line is "addr  (path:line)".
 func refsFound(t *testing.T, dir string) []string {
 	t.Helper()
-	files, err := findTerraformFilesWithRecursion(dir, true, nil)
+	files, aliases, err := findTerraformFilesWithAliases(dir, true, nil)
 	require.NoError(t, err)
 	cfg := config{sourceVersion: "v4", targetVersion: "v5"}
 	var got []string
-	for _, d := range scanRemovedResourceReferences(newTestLogger(), files, phaseOneTypes(cfg), true) {
+	for _, d := range scanRemovedResourceReferences(newTestLogger(), files, aliases, phaseOneTypes(cfg), true) {
 		first := strings.SplitN(d.Detail, "\n", 2)[0]
 		addr, where, ok := strings.Cut(first, "  (")
 		require.True(t, ok, first)
@@ -192,9 +194,9 @@ func TestRemovedResourceReferencesBothPhases(t *testing.T) {
 	require.NoError(t, err)
 	fixed := strings.Replace(string(b), "cloudflare_zone_settings_override.this.id", "cloudflare_zone_setting.this_brotli.id", 1)
 	require.NoError(t, os.WriteFile(main, []byte(fixed), 0o644))
-	files, err := findTerraformFilesWithRecursion(dir, false, nil)
+	files, aliases, err := findTerraformFilesWithAliases(dir, false, nil)
 	require.NoError(t, err)
-	assert.Empty(t, scanRemovedResourceReferences(newTestLogger(), files, phaseOneTypes(cfg), false))
+	assert.Empty(t, scanRemovedResourceReferences(newTestLogger(), files, aliases, phaseOneTypes(cfg), false))
 }
 
 // Without references, phase 1 output is unchanged.
@@ -207,4 +209,64 @@ func TestRemovedResourceReferencesNone(t *testing.T) {
 	assert.Contains(t, out, "Phase 1 complete")
 	assert.NotContains(t, out, "Action required: remove references")
 	assert.Contains(t, out, "  1. Commit and push the modified .tf files.")
+}
+
+// With --quiet, phase 1 still lists the references its next steps refer to.
+func TestRemovedResourceReferencesQuiet(t *testing.T) {
+	dir := writeRefTree(t, map[string]string{"main.tf": removedRefsFixture})
+	cfg := config{configDir: dir, quiet: true, sourceVersion: "v4", targetVersion: "v5", targetProviderVersion: "5.30.0", skipVersionCheck: true}
+
+	out := runWithAnswers(t, cfg)
+	assert.Contains(t, out, "Action required: remove references to resources phase 1 comments out")
+	assert.Contains(t, out, "cloudflare_zone_settings_override.this  (")
+	assert.Contains(t, out, "1. Remove the references listed above, or the plan fails.")
+}
+
+// A file symlinked into a module declares its resources there too, and a
+// reference in it resolves in any module that links it.
+func TestScanRemovedResourceReferencesSymlinks(t *testing.T) {
+	dir := writeRefTree(t, map[string]string{
+		"modules/common.tf": `resource "cloudflare_zone_settings_override" "shared" {
+  zone_id = var.zone_id
+}
+
+output "local_id" {
+  value = cloudflare_zone_settings_override.local.id
+}
+`,
+		"modules/a/main.tf": `resource "cloudflare_zone_settings_override" "local" {
+  zone_id = var.zone_id
+}
+
+output "shared_id" {
+  value = cloudflare_zone_settings_override.shared.id
+}
+
+output "missing_id" {
+  value = cloudflare_zone_settings_override.missing.id
+}
+`,
+	})
+	require.NoError(t, os.Symlink("../common.tf", filepath.Join(dir, "modules", "a", "common.tf")))
+
+	assert.Equal(t, []string{
+		"cloudflare_zone_settings_override.missing modules/a/main.tf:10",
+	}, refsFound(t, dir))
+}
+
+// In Access policy step 2, phase 1 comments the policies out while
+// tf-migrate's own record file still refers to them. That file is rewritten in
+// the same run, so its references aren't reported.
+func TestRemovedResourceReferencesSkipAccessPolicyRecord(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.tf"), []byte(phasedFixture), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "providers.tf"), []byte("provider \"cloudflare\" {}\n"), 0o600))
+	cfg := config{configDir: dir, sourceVersion: "v4", targetVersion: "v5", targetProviderVersion: "5.29.0", skipVersionCheck: true}
+
+	runWithAnswers(t, cfg) // step 1: record
+	checkAll(t, dir)
+	out := runWithAnswers(t, cfg) // step 2: phase 1 for the policies
+	assert.Contains(t, out, "make-access-policies-reusable --ids")
+	assert.NotContains(t, out, accesspolicyphase.RecordFile+":")
+	assert.NotContains(t, out, "remove references to resources phase 1 comments out")
 }
