@@ -454,6 +454,21 @@ resource "cloudflare_zero_trust_access_application" "self_hosted_with_saas_app" 
   http_only_cookie_attribute = false
 }
 
+# saas_app is a block in v4, so references index it with [0]. v5 makes it a
+# single nested attribute and the index has to go.
+output "cftftest_saml_entity_id" {
+  value = cloudflare_zero_trust_access_application.saas_saml.saas_app.sp_entity_id
+}
+
+output "cftftest_oidc_client_id" {
+  value = cloudflare_zero_trust_access_application.saas_oidc.saas_app.client_id
+}
+
+# cors_headers gets the same block-to-attribute conversion.
+output "cftftest_cors_allowed_methods" {
+  value = cloudflare_zero_trust_access_application.complex_nested.cors_headers.allowed_methods
+}
+
 # Resource using v4 name option 1
 resource "cloudflare_zero_trust_access_application" "resourcename_opt1" {
   account_id                 = var.cloudflare_account_id
