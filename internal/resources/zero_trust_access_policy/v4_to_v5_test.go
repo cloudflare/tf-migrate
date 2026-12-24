@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal/testhelpers"
@@ -1128,7 +1129,341 @@ moved {
   to   = cloudflare_zero_trust_access_policy.test
 }`,
 		},
+		{
+			Name: "for expression with key variable and if clause keeps both",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [
+      for email, expires in local.temporary_emails : email
+      if timecmp(expires, plantimestamp()) > 0
+    ]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for email, expires in local.temporary_emails : email if timecmp(expires, plantimestamp()) > 0] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "for expression with if clause alongside a static selector",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    everyone = true
+  }
+
+  require {
+    email = [for e in var.emails : lower(e) if e != "" && !startswith(e, "test")]
+    geo   = ["US"]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [{ everyone = {} }]
+  require = concat([for v in [for e in var.emails : lower(e) if e != "" && !startswith(e, "test")] : { email = { email = v } }], [{ geo = { country_code = "US" } }])
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "for expression without if clause",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for e in var.emails : e]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for e in var.emails : e] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "splat in if clause is copied from source",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if !contains(var.blocked[*].email, u.email)]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if !contains(var.blocked[*].email, u.email)] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "splat compared in if clause is not replaced with null",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if u.email != var.admins[*].email[0]]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if u.email != var.admins[*].email[0]] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "legacy attribute splat in if clause is copied from source",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if !contains(var.blocked.*.email, u.email)]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if !contains(var.blocked.*.email, u.email)] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "splat as the whole selector value",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = var.users[*].email
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in var.users[*].email : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "null in if clause stays null",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if u.email != null]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if u.email != null] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "object for expression with grouping keeps arrow and ellipsis",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = keys({for u in var.users : u.team => u.email... if length(u.email) > 0})
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in keys({ for u in var.users : u.team => u.email... if length(u.email) > 0 }) : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "conditional in parentheses in if clause",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if (u.admin ? u.active : u.verified)]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if (u.admin ? u.active : u.verified)] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "unary negate in if clause",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if u.level > -var.min_level]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if u.level > -var.min_level] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
 	}
 
 	testhelpers.RunConfigTransformTests(t, tests, migrator)
+}
+
+// A node with no case in buildExprTokens and no source range can only come
+// from the migrator itself; it must surface the marker, not a bare null.
+func TestBuildExprTokens_UnknownSynthesizedNode(t *testing.T) {
+	m := &V4ToV5Migrator{}
+	got := string(m.buildExprTokens(&hclsyntax.SplatExpr{}, nil).Bytes())
+	if !strings.Contains(got, unknownExprMarker) {
+		t.Fatalf("expected %q in output, got %q", unknownExprMarker, got)
+	}
+}
+
+// The bail-out only fires for a synthesized node type buildExprTokens has no
+// case for, which parsed config can't produce, so drive it with one directly.
+func TestSetConditionOrWarn_UnknownExprKeepsV4Value(t *testing.T) {
+	m := &V4ToV5Migrator{}
+	f, diags := hclwrite.ParseConfig([]byte("include = [{ everyone = true }]\n"), "test.tf", hcl.InitialPos)
+	if diags.HasErrors() {
+		t.Fatal(diags)
+	}
+	ctx := &transform.Context{}
+
+	setConditionOrWarn(ctx, f.Body(), "test", "include", m.buildExprTokens(&hclsyntax.SplatExpr{}, nil))
+
+	got := string(f.Bytes())
+	if !strings.Contains(got, "include = [{ everyone = true }]") || strings.Contains(got, "null") {
+		t.Errorf("expected v4 value kept and no null, got:\n%s", got)
+	}
+	if !strings.Contains(got, "# MIGRATION WARNING: include could not be converted automatically; rewrite it in v5 syntax") {
+		t.Errorf("expected warning comment, got:\n%s", got)
+	}
+	if len(ctx.Diagnostics) != 1 {
+		t.Fatalf("expected 1 diagnostic, got %d", len(ctx.Diagnostics))
+	}
+	d := ctx.Diagnostics[0]
+	if d.Severity != hcl.DiagWarning || d.Summary != "MIGRATION WARNING: access policy condition needs manual migration" ||
+		!strings.Contains(d.Detail, "cloudflare_zero_trust_access_policy.test") || !strings.Contains(d.Detail, "include") {
+		t.Errorf("unexpected diagnostic: %+v", d)
+	}
 }

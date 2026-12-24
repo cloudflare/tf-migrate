@@ -159,6 +159,19 @@ resource "cloudflare_zero_trust_access_application" "example" {
 The plan then updates the application in place. If the state has no
 `account_id`, no change is needed.
 
+## Access policy condition needs manual migration
+
+**Severity:** Warning
+
+**Resources:** `cloudflare_access_policy`, `cloudflare_zero_trust_access_policy`
+
+When tf-migrate can't convert an `include`, `exclude`, or `require` expression
+to v5 syntax, it leaves the v4 value in place and writes a
+`# MIGRATION WARNING` comment naming the attribute. Writing `null` instead
+would silently change what the policy matches, while the v4 value fails
+`terraform validate`, so you can't apply it by accident. Rewrite the named
+attribute in v5 syntax before you plan.
+
 ## Action required: could not resolve type on cloudflare_authenticated_origin_pulls_certificate
 
 **Severity:** Warning
