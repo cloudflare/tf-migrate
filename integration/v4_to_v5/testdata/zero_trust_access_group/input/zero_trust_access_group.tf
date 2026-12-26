@@ -364,3 +364,28 @@ resource "cloudflare_zero_trust_access_group" "cftftest_upgrade_state_mixed" {
     certificate = true
   }
 }
+
+# Pattern 25: Filtered for expressions keep their variables and if clauses
+locals {
+  cftftest_users       = [{ email = "active@example.com", active = true }, { email = "inactive@example.com", active = false }]
+  cftftest_email_flags = { "a@example.com" = true, "b@example.com" = false }
+  cftftest_ips         = ["10.0.0.1", "10.0.0.2"]
+}
+
+resource "cloudflare_access_group" "cftftest_filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Filtered For Group"
+
+  include {
+    email = [for u in local.cftftest_users : u.email if u.active]
+    geo   = ["US"]
+  }
+
+  exclude {
+    email = [for k, v in local.cftftest_email_flags : k if !v]
+  }
+
+  require {
+    ip = [for i in local.cftftest_ips : i if i != "10.0.0.1"]
+  }
+}

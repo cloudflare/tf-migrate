@@ -57,6 +57,14 @@ resource "cloudflare_zero_trust_access_group" "cftftest_upgrade_state_mixed" {
   ]
 }
 
+# Pattern 25: Filtered for expressions keep their variables and if clauses
+locals {
+  cftftest_users       = [{ email = "active@example.com", active = true }, { email = "inactive@example.com", active = false }]
+  cftftest_email_flags = { "a@example.com" = true, "b@example.com" = false }
+  cftftest_ips         = ["10.0.0.1", "10.0.0.2"]
+}
+
+
 # Pattern 1: Simple email selector
 resource "cloudflare_zero_trust_access_group" "simple_email" {
   account_id = var.cloudflare_account_id
@@ -700,4 +708,38 @@ resource "cloudflare_zero_trust_access_group" "okta_list_name" {
 moved {
   from = cloudflare_access_group.okta_list_name
   to   = cloudflare_zero_trust_access_group.okta_list_name
+}
+
+resource "cloudflare_zero_trust_access_group" "cftftest_filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Filtered For Group"
+
+
+
+  include = concat([for u in local.cftftest_users : {
+    email = {
+      email = u.email
+    }
+    } if u.active], [
+    {
+      geo = {
+        country_code = "US"
+      }
+    },
+  ])
+  exclude = [for k, v in local.cftftest_email_flags : {
+    email = {
+      email = k
+    }
+  } if !v]
+  require = [for i in local.cftftest_ips : {
+    ip = {
+      ip = i
+    }
+  } if i != "10.0.0.1"]
+}
+
+moved {
+  from = cloudflare_access_group.cftftest_filtered_for
+  to   = cloudflare_zero_trust_access_group.cftftest_filtered_for
 }

@@ -3,7 +3,6 @@ package zero_trust_access_policy
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -214,7 +213,9 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 
 	// 6. Then process include/exclude/require condition transformations
 	// These require complex AST manipulation
-	m.transformConditionAttributes(body)
+	for _, attrName := range m.transformConditionAttributes(body) {
+		warnForExpressionNotMigrated(ctx, body, "cloudflare_zero_trust_access_policy", resourceName, attrName)
+	}
 
 	// 7. Remove empty exclude and require arrays (v5 provider normalizes them to null)
 	// Only remove exclude and require, keep include even if empty
@@ -303,8 +304,12 @@ func (m *V4ToV5Migrator) removeEmptyConditionArrays(body *hclwrite.Body) {
 // 1. Boolean attributes (everyone, certificate, any_valid_service_token) -> empty objects
 // 2. Array attributes (email, group, ip, email_domain, geo) -> split into multiple objects
 // 3. GitHub blocks -> rename to github_organization and expand teams
-func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) {
+//
+// It returns the attributes left unchanged because they hold a for
+// expression that can't be migrated.
+func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) []string {
 	conditionAttrs := []string{"include", "exclude", "require"}
+	var unconverted []string
 
 	for _, attrName := range conditionAttrs {
 		attr := body.GetAttribute(attrName)
@@ -318,12 +323,24 @@ func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) {
 
 		// Normalize IP addresses in the source before parsing
 		// This ensures single IPs like "192.168.1.1" become "192.168.1.1/32"
-		src = []byte(m.normalizeIPsInSource(string(src)))
+		// For expressions are left as written, so their if clauses keep
+		// comparing against the addresses the user wrote.
+		src = tfhcl.NormalizeIPsOutsideForExprs(src)
 
 		// Parse as syntax expression to manipulate
 		syntaxExpr, diags := hclsyntax.ParseExpression(src, attrName, hcl.InitialPos)
 		if diags.HasErrors() {
 			// Can't parse - leave as is
+			continue
+		}
+
+		// Write for expressions back from their source, keeping their
+		// variables and if clauses. If that isn't possible, or a selector
+		// holds a for expression that can't become a list of selector
+		// objects, leave the attribute as written rather than change what
+		// it matches.
+		if !tfhcl.KeepForExprSource(syntaxExpr, src) || hasObjectForSelector(syntaxExpr) {
+			unconverted = append(unconverted, attrName)
 			continue
 		}
 
@@ -337,6 +354,7 @@ func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) {
 		tokens := m.exprToTokens(transformedExpr)
 		body.SetAttributeRaw(attrName, tokens)
 	}
+	return unconverted
 }
 
 // transformConditionExpression transforms a condition list expression
@@ -567,6 +585,10 @@ func (m *V4ToV5Migrator) expandObject(obj *hclsyntax.ObjectConsExpr) []hclsyntax
 func (m *V4ToV5Migrator) expandMappedArrayAttribute(sourceKey, targetKey, innerFieldName string, item hclsyntax.ObjectConsItem) []hclsyntax.Expression {
 	_ = sourceKey
 
+	if forExpr, ok := item.ValueExpr.(*hclsyntax.ForExpr); ok && forExpr.KeyExpr == nil {
+		return []hclsyntax.Expression{m.selectorsFromForExpr(targetKey, innerFieldName, forExpr)}
+	}
+
 	if tup, ok := item.ValueExpr.(*hclsyntax.TupleConsExpr); ok {
 		var result []hclsyntax.Expression
 		for _, elem := range tup.Exprs {
@@ -665,6 +687,12 @@ func (m *V4ToV5Migrator) expandArrayAttribute(key string, item hclsyntax.ObjectC
 				return nil
 			}
 		}
+	}
+
+	// A for expression produces the selector objects itself, keeping its
+	// if clause: [for u in var.users : { email = { email = u.email } } if u.active]
+	if forExpr, ok := item.ValueExpr.(*hclsyntax.ForExpr); ok && forExpr.KeyExpr == nil {
+		return []hclsyntax.Expression{m.selectorsFromForExpr(key, innerFieldName, forExpr)}
 	}
 
 	var result []hclsyntax.Expression
@@ -771,6 +799,37 @@ func (m *V4ToV5Migrator) buildForExpansion(key, innerFieldName string, collExpr 
 		ValVar:   iterVar,
 		CollExpr: collExpr,
 		ValExpr:  bodyExpr,
+	}
+}
+
+// selectorsFromForExpr turns a selector's for expression into one that
+// produces v5 selector objects:
+//
+//	email = [for u in var.users : u.email if u.active]
+//	-> [for u in var.users : { email = { email = u.email } } if u.active]
+//
+// The variables, collection, value and if clause are kept as they are.
+func (m *V4ToV5Migrator) selectorsFromForExpr(key, innerFieldName string, forExpr *hclsyntax.ForExpr) *hclsyntax.ForExpr {
+	return &hclsyntax.ForExpr{
+		KeyVar:   forExpr.KeyVar,
+		ValVar:   forExpr.ValVar,
+		CollExpr: forExpr.CollExpr,
+		CondExpr: forExpr.CondExpr,
+		ValExpr: &hclsyntax.ObjectConsExpr{
+			Items: []hclsyntax.ObjectConsItem{
+				{
+					KeyExpr: m.newKeyExpr(key),
+					ValueExpr: &hclsyntax.ObjectConsExpr{
+						Items: []hclsyntax.ObjectConsItem{
+							{
+								KeyExpr:   m.newKeyExpr(innerFieldName),
+								ValueExpr: forExpr.ValExpr,
+							},
+						},
+					},
+				},
+			},
+		},
 	}
 }
 
@@ -1251,20 +1310,12 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte(")")})
 
 	case *hclsyntax.ForExpr:
-		// Handle for expressions: [for v in expr : body]
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOBrack, Bytes: []byte("[")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("for")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(e.ValVar)})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("in")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, m.buildExprTokens(e.CollExpr)...)
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenColon, Bytes: []byte(":")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, m.buildExprTokens(e.ValExpr)...)
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte("]")})
+		// Handle for expressions: [for k, v in expr : body if cond]
+		tokens = append(tokens, tfhcl.ForExprTokens(e, m.buildExprTokens)...)
+
+	case *tfhcl.SourceExpr:
+		// Part of a for expression, written back as it was in the source
+		tokens = append(tokens, e.Tokens()...)
 
 	default:
 		// Fallback: try to serialize using the source range bytes from the original file
@@ -1304,28 +1355,4 @@ func (m *V4ToV5Migrator) normalizeIPExpression(expr hclsyntax.Expression) hclsyn
 	}
 	// Return original expression if not a string literal or already normalized
 	return expr
-}
-
-// normalizeIPsInSource normalizes IP addresses in HCL source code
-// Finds IP addresses in quoted strings and adds /32 suffix if missing
-func (m *V4ToV5Migrator) normalizeIPsInSource(src string) string {
-	// Regex to match: "X.X.X.X" (IPv4 address in quotes)
-	// We'll check in the replacement function if it already has CIDR
-	ipPattern := regexp.MustCompile(`"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d+)?)"`)
-
-	// Replace function that adds /32 to the IP if it doesn't have CIDR
-	result := ipPattern.ReplaceAllStringFunc(src, func(match string) string {
-		// match is like "192.168.1.1" or "192.168.1.1/24"
-		// Extract the IP with CIDR if present (remove quotes)
-		ipWithCIDR := match[1 : len(match)-1]
-		// Check if it already has CIDR notation
-		if strings.Contains(ipWithCIDR, "/") {
-			// Already has CIDR, return as-is
-			return match
-		}
-		// Add /32 suffix
-		return `"` + ipWithCIDR + `/32"`
-	})
-
-	return result
 }

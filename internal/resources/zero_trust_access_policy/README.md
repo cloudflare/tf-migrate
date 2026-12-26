@@ -393,3 +393,40 @@ resource "cloudflare_zero_trust_access_policy" "ssh_policy" {
 
 ---
 
+### Example 7: Filtered `for` Expressions
+
+A selector set by a `for` expression keeps its variables and its `if`
+clause. The expression produces the v5 selector objects itself, and
+`concat()` joins it with the rule's other selectors.
+
+**v4 Configuration:**
+```hcl
+resource "cloudflare_access_policy" "active_users" {
+  account_id = "f037e56e89293a057740de681ac9abbe"
+  name       = "Active Users"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if u.active]
+    geo   = ["US"]
+  }
+}
+```
+
+**v5 Configuration (After Migration):**
+```hcl
+resource "cloudflare_zero_trust_access_policy" "active_users" {
+  account_id = "f037e56e89293a057740de681ac9abbe"
+  name       = "Active Users"
+  decision   = "allow"
+  include    = concat([for u in var.users : { email = { email = u.email } } if u.active], [{ geo = { country_code = "US" } }])
+}
+```
+
+**What Changed:**
+- The `for` expression's collection, variables, value and `if` clause are copied as written
+- IP addresses inside a `for` expression are not given a `/32` suffix
+- A `for` expression tf-migrate can't convert is left as written with a
+  [warning](../../../DIAGNOSTICS.md#action-required-for-expression-not-migrated)
+
+---

@@ -262,3 +262,29 @@ once, through whichever path reaches it, so the shared file itself now holds
 the v5 configuration. Every other configuration that links to it sees the
 change. Before you commit, check that none of them still use the v4 provider.
 If any do, copy the file into this configuration instead of linking it.
+
+## Action required: for expression not migrated
+
+**Severity:** Warning
+
+**Resources:** `cloudflare_access_group`, `cloudflare_zero_trust_access_group`, `cloudflare_access_policy`, `cloudflare_zero_trust_access_policy`
+
+**Summary:** `Action required: for expression not migrated in <include|exclude|require> on <resource>.<name>`
+
+v5 expects `include`, `exclude` and `require` to be lists with one object
+per selector value. tf-migrate rewrites a selector's `for` expression to
+produce those objects, copying its variables, collection, value and `if`
+clause as written:
+
+```hcl
+include = [for u in var.users : { email = { email = u.email } } if u.active]
+```
+
+When it can't do that, it leaves the whole attribute in its v4 form and adds a
+`# MIGRATION WARNING` comment, rather than write a rule that could match
+different identities. This happens when a selector is set to an object `for`
+expression (`{ for k, v in ... : k => v }`), and, for access groups, when a
+rule mixes a `for` expression with a value tf-migrate doesn't convert, such as
+a function call. `terraform validate` rejects the v4 form. Rewrite the
+attribute by hand as above, keeping any `if` clause, and use `concat()` to
+join it with the rule's other selectors.

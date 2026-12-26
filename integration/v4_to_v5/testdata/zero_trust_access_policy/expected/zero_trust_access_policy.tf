@@ -101,6 +101,14 @@ resource "cloudflare_zero_trust_access_policy" "bugs2006_everyone" {
 
 
 
+# Filtered for expressions keep their variables and if clauses
+locals {
+  cftftest_users       = [{ email = "active@example.com", active = true }, { email = "inactive@example.com", active = false }]
+  cftftest_email_flags = { "a@example.com" = true, "b@example.com" = false }
+  cftftest_ips         = ["10.0.0.1", "10.0.0.2"]
+}
+
+
 # Basic test cases
 resource "cloudflare_zero_trust_access_policy" "example" {
   account_id       = var.cloudflare_account_id
@@ -716,4 +724,21 @@ resource "cloudflare_zero_trust_access_policy" "zone_and_account" {
 moved {
   from = cloudflare_access_policy.zone_and_account
   to   = cloudflare_zero_trust_access_policy.zone_and_account
+}
+
+resource "cloudflare_zero_trust_access_policy" "cftftest_filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix}-filtered-for-policy"
+  decision   = "allow"
+
+
+
+  include = concat([for u in local.cftftest_users : { email = { email = u.email } } if u.active], [{ geo = { country_code = "US" } }])
+  exclude = [for k, v in local.cftftest_email_flags : { email = { email = k } } if !v]
+  require = [for i in local.cftftest_ips : { ip = { ip = i } } if i != "10.0.0.1"]
+}
+
+moved {
+  from = cloudflare_access_policy.cftftest_filtered_for
+  to   = cloudflare_zero_trust_access_policy.cftftest_filtered_for
 }
