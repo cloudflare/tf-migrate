@@ -103,6 +103,31 @@ func TestForExpressionFiltersAreKept(t *testing.T) {
 			cond:  `u.active`,
 		},
 		{
+			name:  "splat in the condition",
+			block: `include { email = [for u in var.users : u.email if !contains(var.blocked[*].email, u.email)] }`,
+			want:  `include = [for u in var.users : { email = { email = u.email } } if !contains(var.blocked[*].email, u.email)]`,
+			cond:  `!contains(var.blocked[*].email, u.email)`,
+		},
+		{
+			name:  "legacy attribute splat and index in the condition",
+			block: `include { email = [for u in var.users : u.email if u.email != var.admins.*.email[0]] }`,
+			want:  `include = [for u in var.users : { email = { email = u.email } } if u.email != var.admins.*.email[0]]`,
+			cond:  `u.email != var.admins.*.email[0]`,
+		},
+		{
+			name:  "null and unary minus in the condition",
+			block: `include { email = [for u in var.users : u.email if u.email != null && u.level > -var.min_level] }`,
+			want:  `include = [for u in var.users : { email = { email = u.email } } if u.email != null && u.level > -var.min_level]`,
+			cond:  `u.email != null && u.level > -var.min_level`,
+		},
+		{
+			// hclwrite formats "if (" as "if(", as it does for every file
+			// tf-migrate writes; the expression itself is unchanged.
+			name:  "parenthesized conditional in the condition",
+			block: `include { email = [for u in var.users : u.email if (u.admin ? u.active : u.verified)] }`,
+			want:  `include = [for u in var.users : { email = { email = u.email } } if(u.admin ? u.active : u.verified)]`,
+		},
+		{
 			name:  "unfiltered for keeps its key variable",
 			block: `include { email = [for k, v in var.emails : v] }`,
 			want:  `include = [for k, v in var.emails : { email = { email = v } }]`,
