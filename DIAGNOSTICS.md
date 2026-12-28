@@ -65,6 +65,17 @@ tf-migrate converts `enabled` inside the resource, but references to `.enabled`
 in other expressions still expect a bool. Replace each one with
 `(<resource>.value == "on")`. Each warning names the reference and file.
 
+## Review changed attribute reference: cloudflare_workers_cron_trigger
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_workers_cron_trigger`
+
+v5 `schedules` entries are `{ cron }` objects instead of strings. Expressions
+that read `.schedules` as a list of cron strings need `.cron`, for example
+`[for s in <resource>.schedules : s.cron]`. Consumers that only count the
+entries can stay as they are.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning
