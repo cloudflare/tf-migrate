@@ -8,19 +8,21 @@ This guide covers how `cloudflare_cloud_connector_rules` migrates from v4 to v5.
 |--------|----|----|--------|
 | Resource name | `cloudflare_cloud_connector_rules` | `cloudflare_cloud_connector_rules` | No change |
 | `zone_id` | Required | Required | No change |
-| `rules` | Repeated `rules { ... }` blocks | List attribute of objects | Blocks converted, including `dynamic` blocks. Mixed static and `dynamic` blocks are merged with `concat()` |
+| `rules` | Repeated `rules { ... }` blocks | List attribute of objects | Blocks converted, including `dynamic` blocks. Mixed static and `dynamic` blocks are merged with `concat()` in source order. A rule with a nested `dynamic "parameters"` block is left as written, with a warning |
 | Rule `provider` | `provider` | `cloud_connector_rules_provider` | Renamed |
 | Rule `parameters` | `parameters { host = ... }` block | `parameters = { host = ... }` object | Block converted |
 | Rule `enabled`, `expression`, `description` | | | No change |
 
 ## State: blocked on the provider
 
-No released v5 provider, up to and including v5.30.0, can upgrade v4 Cloud Connector rules state. v4 writes schema version 1, and the v5 resource only has an upgrader for version 0, so `terraform plan` fails with:
+No released v5 provider, up to and including v5.30.0, can upgrade v4 Cloud Connector rules state. v4 writes schema version 1, and the v5 resource only has an upgrader for version 0, so on v5.20.0 and later `terraform plan` fails with:
 
 ```text
 This resource was implemented with an UpgradeState() method, however
 Terraform was expecting an implementation for version 1 upgrade.
 ```
+
+v5.19.0 and v5.19.1 instead reject the state as created by a newer provider version.
 
 tf-migrate's config output is correct for v5. Hold the apply until the provider ships a state upgrader for this resource.
 

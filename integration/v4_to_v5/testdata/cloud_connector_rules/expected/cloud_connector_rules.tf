@@ -38,12 +38,12 @@ resource "cloudflare_cloud_connector_rules" "cftftest_static" {
 resource "cloudflare_cloud_connector_rules" "cftftest_dynamic" {
   zone_id = var.cloudflare_zone_id
 
-  rules = [for value in var.cftftest_buckets : {
+  rules = [for k, v in var.cftftest_buckets : {
     enabled                        = true
-    expression                     = "starts_with(http.request.uri.path, \"${value.path}\")"
+    expression                     = "starts_with(http.request.uri.path, \"${v.path}\")"
     cloud_connector_rules_provider = "aws_s3"
     parameters = {
-      host = value.host
+      host = v.host
     }
   }]
 }
