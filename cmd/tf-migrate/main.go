@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -1285,13 +1286,15 @@ func applyGlobalPostprocessing(log hclog.Logger, cfg config, outputPaths []strin
 		// Check if this migrator implements InvalidAttributeReferenceDetector interface
 		if detector, ok := migrator.(transform.InvalidAttributeReferenceDetector); ok {
 			refs := detector.GetInvalidAttributeReferences()
-			if len(refs) > 0 {
-				invalidAttrRefs = append(invalidAttrRefs, refs...)
-				for _, r := range refs {
-					log.Debug("Collected invalid attribute reference detector",
-						"resource_type", r.ResourceType,
-						"attribute", r.Attribute)
+			for _, r := range refs {
+				// A migrator registered under two v4 names is returned twice.
+				if slices.Contains(invalidAttrRefs, r) {
+					continue
 				}
+				invalidAttrRefs = append(invalidAttrRefs, r)
+				log.Debug("Collected invalid attribute reference detector",
+					"resource_type", r.ResourceType,
+					"attribute", r.Attribute)
 			}
 		}
 	}
