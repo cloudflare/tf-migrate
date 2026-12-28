@@ -67,7 +67,7 @@ resource "cloudflare_zero_trust_dns_location" "cftftest_dynamic" {
   account_id = var.cloudflare_account_id
   name       = "cftftest-dynamic-location"
 
-  networks = [for value in var.cftftest_networks : {
-    network = value
+  networks = [for k, v in var.cftftest_networks : {
+    network = v
   }]
 }

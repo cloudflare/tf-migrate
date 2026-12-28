@@ -77,6 +77,19 @@ location has today, for example `ipv6 = { enabled = false }`. The v4 provider
 failed on a partial `endpoints` block, so this mostly affects configurations
 that were never applied.
 
+## Action required: rewrite dynamic blocks on cloudflare_zero_trust_dns_location
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_dns_location`
+
+tf-migrate left a block in place because it can't convert it: a dynamic
+`endpoints` block, a dynamic `ipv4`, `ipv6`, `doh`, or `dot` block inside
+`endpoints`, or a dynamic `networks` block without `for_each` or `content`. v5
+expects attributes, so the configuration won't validate until you rewrite it.
+Carry over `require_token` when you do, since leaving it out can weaken
+authentication.
+
 ## Unknown attribute reference: cloudflare_zero_trust_dns_location
 
 **Severity:** Warning

@@ -1,6 +1,7 @@
 package zero_trust_dns_location
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -95,30 +96,6 @@ resource "cloudflare_zero_trust_dns_location" "attr" {
 }`,
 		},
 		{
-			Name: "dynamic networks become a for expression",
-			Input: `
-resource "cloudflare_zero_trust_dns_location" "dyn" {
-  account_id = var.account_id
-  name       = "office"
-
-  dynamic "networks" {
-    for_each = var.cidrs
-    content {
-      network = networks.value
-    }
-  }
-}`,
-			Expected: `
-resource "cloudflare_zero_trust_dns_location" "dyn" {
-  account_id = var.account_id
-  name       = "office"
-
-  networks = [for value in var.cidrs : {
-    network = value
-  }]
-}`,
-		},
-		{
 			Name: "attributes v5 only computes are removed",
 			Input: `
 resource "cloudflare_zero_trust_dns_location" "computed" {
@@ -184,6 +161,156 @@ resource "cloudflare_zero_trust_dns_location" "token" {
 	testhelpers.RunConfigTransformTests(t, tests, migrator)
 }
 
+// The for-list builder emits spacing inside its tokens, which the shared helper's token comparison
+// rejects, so these compare formatted output, ignoring the blank lines that removed blocks leave.
+func TestDynamicBlockTransformation(t *testing.T) {
+	tests := []testhelpers.ConfigTestCase{
+		{
+			Name: "dynamic networks become a for expression",
+			Input: `
+resource "cloudflare_zero_trust_dns_location" "dyn" {
+  account_id = var.account_id
+  name       = "office"
+
+  dynamic "networks" {
+    for_each = var.cidrs
+    content {
+      network = networks.value
+    }
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_dns_location" "dyn" {
+  account_id = var.account_id
+  name       = "office"
+
+  networks = [for k, v in var.cidrs : {
+    network = v
+  }]
+}`,
+		},
+		{
+			Name: "mixed static and dynamic networks are all kept",
+			Input: `
+resource "cloudflare_zero_trust_dns_location" "mixed" {
+  account_id = var.account_id
+  name       = "office"
+
+  networks {
+    network = "192.0.2.0/24"
+  }
+
+  dynamic "networks" {
+    for_each = var.cidrs
+    content {
+      network = networks.value
+    }
+  }
+
+  dynamic "networks" {
+    for_each = var.by_cidr
+    iterator = net
+    content {
+      network = net.key
+    }
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_dns_location" "mixed" {
+  account_id = var.account_id
+  name       = "office"
+
+  networks = concat(
+    concat(
+      [for k, v in var.cidrs : {
+        network = v
+      }],
+      [for k, v in var.by_cidr : {
+        network = k
+      }],
+    ),
+    [{
+      network = "192.0.2.0/24"
+    }],
+  )
+}`,
+		},
+		{
+			Name: "dynamic networks inside an endpoint",
+			Input: `
+resource "cloudflare_zero_trust_dns_location" "ep" {
+  account_id = var.account_id
+  name       = "office"
+  endpoints {
+    ipv4 {
+      enabled = true
+    }
+    ipv6 {
+      enabled = true
+      dynamic "networks" {
+        for_each = var.cidrs
+        content {
+          network = networks.value
+        }
+      }
+    }
+    doh {
+      enabled = true
+    }
+    dot {
+      enabled = true
+    }
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_dns_location" "ep" {
+  account_id = var.account_id
+  name       = "office"
+  endpoints = {
+    ipv4 = {
+      enabled = true
+    }
+    ipv6 = {
+      enabled = true
+      networks = [for k, v in var.cidrs : {
+        network = v
+      }]
+    }
+    doh = {
+      enabled = true
+    }
+    dot = {
+      enabled = true
+    }
+  }
+}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.Name, func(t *testing.T) {
+			f, diags := hclwrite.ParseConfig([]byte(tc.Input), "main.tf", hcl.InitialPos)
+			if diags.HasErrors() {
+				t.Fatal(diags)
+			}
+			ctx := &transform.Context{FilePath: "main.tf"}
+			result, err := NewV4ToV5Migrator().TransformConfig(ctx, f.Body().Blocks()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ctx.Diagnostics) != 0 {
+				t.Fatalf("unexpected diagnostics: %+v", ctx.Diagnostics)
+			}
+			out := string(hclwrite.Format(result.Blocks[0].BuildTokens(nil).Bytes()))
+			if _, diags := hclwrite.ParseConfig([]byte(out), "out.tf", hcl.InitialPos); diags.HasErrors() {
+				t.Fatalf("output doesn't parse: %v\n%s", diags, out)
+			}
+			if got, want := dropBlankLines(out), dropBlankLines(tc.Expected); got != want {
+				t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestMissingEndpointWarning(t *testing.T) {
 	src := `
 resource "cloudflare_zero_trust_dns_location" "partial" {
@@ -207,4 +334,58 @@ resource "cloudflare_zero_trust_dns_location" "partial" {
 		!strings.Contains(ctx.Diagnostics[0].Detail, "[ipv6 doh dot]") {
 		t.Fatalf("expected one warning naming ipv6, doh, and dot; got %+v", ctx.Diagnostics)
 	}
+}
+
+// Dynamic endpoints can't be converted. Dropping them would lose require_token, so they stay as
+// written and the warning says so.
+func TestDynamicEndpointsAreKeptWithWarning(t *testing.T) {
+	cases := map[string]string{
+		"dynamic endpoints": `dynamic "endpoints" {
+    for_each = var.endpoints
+    content {
+      doh {
+        require_token = true
+      }
+    }
+  }`,
+		"dynamic endpoint type": `endpoints {
+    ipv4 {
+      enabled = true
+    }
+    dynamic "doh" {
+      for_each = var.doh
+      content {
+        require_token = true
+      }
+    }
+  }`,
+	}
+	for name, blocks := range cases {
+		t.Run(name, func(t *testing.T) {
+			src := `resource "cloudflare_zero_trust_dns_location" "dyn" {
+  account_id = var.account_id
+  name       = "office"
+  ` + blocks + `
+}`
+			file, diags := hclwrite.ParseConfig([]byte(src), "main.tf", hcl.InitialPos)
+			if diags.HasErrors() {
+				t.Fatal(diags)
+			}
+			ctx := &transform.Context{FilePath: "main.tf"}
+			result, err := NewV4ToV5Migrator().TransformConfig(ctx, file.Body().Blocks()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := string(result.Blocks[0].BuildTokens(nil).Bytes()); !strings.Contains(out, blocks) {
+				t.Fatalf("dynamic block changed or dropped:\n%s", out)
+			}
+			if len(ctx.Diagnostics) != 1 || !strings.Contains(ctx.Diagnostics[0].Summary, "rewrite dynamic blocks") {
+				t.Fatalf("want one warning about dynamic blocks, got %+v", ctx.Diagnostics)
+			}
+		})
+	}
+}
+
+func dropBlankLines(s string) string {
+	return regexp.MustCompile(`\n\s*\n`).ReplaceAllString(strings.TrimSpace(s), "\n")
 }

@@ -2,6 +2,7 @@ package zero_trust_dns_location
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -70,9 +71,16 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 	resourceName := tfhcl.GetResourceName(block)
 	body := block.Body()
 
-	convertNetworks(body)
+	var problems []string
+	if problem := networksProblem(body); problem != "" {
+		problems = append(problems, problem)
+	} else {
+		convertNetworks(body)
+	}
 
-	if endpoints := tfhcl.FindBlockByType(body, "endpoints"); endpoints != nil {
+	if problem := endpointsProblem(body); problem != "" {
+		problems = append(problems, problem)
+	} else if endpoints := tfhcl.FindBlockByType(body, "endpoints"); endpoints != nil {
 		epBody := endpoints.Body()
 		var missing []string
 		for _, name := range endpointTypes {
@@ -103,6 +111,23 @@ Add each one with the setting the location has today, for example:
 		}
 	}
 
+	if len(problems) > 0 {
+		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+			Severity: hcl.DiagWarning,
+			Summary:  fmt.Sprintf("Action required: rewrite dynamic blocks on %s.%s", v5Type, resourceName),
+			Detail: fmt.Sprintf(`These blocks can't be converted automatically: %s.
+They're left in place, but v5 expects attributes, so the configuration won't
+validate until you rewrite them. Keep require_token where it's set. For example:
+
+  endpoints = {
+    doh = { enabled = var.doh_enabled, require_token = true }
+    ...
+  }
+
+File: %s`, strings.Join(problems, "; "), ctx.FilePath),
+		})
+	}
+
 	tfhcl.RemoveAttributes(body, computedOnly...)
 	tfhcl.RenameResourceType(block, legacyType, v5Type)
 
@@ -113,10 +138,69 @@ Add each one with the setting the location has today, for example:
 	return &transform.TransformResult{Blocks: blocks, RemoveOriginal: true}, nil
 }
 
+// endpointsProblem says why endpoints can't be converted, or returns "". A
+// dynamic endpoint can't become an object attribute without knowing whether it
+// generates zero blocks or one, and dropping it would lose require_token.
+func endpointsProblem(body *hclwrite.Body) string {
+	if tfhcl.HasDynamicBlockFor(body, "endpoints") {
+		return `endpoints is a dynamic block`
+	}
+	endpoints := tfhcl.FindBlockByType(body, "endpoints")
+	if endpoints == nil {
+		return ""
+	}
+	for _, name := range endpointTypes {
+		if tfhcl.HasDynamicBlockFor(endpoints.Body(), name) {
+			return fmt.Sprintf("%s inside endpoints is a dynamic block", name)
+		}
+		if sub := tfhcl.FindBlockByType(endpoints.Body(), name); sub != nil {
+			if problem := networksProblem(sub.Body()); problem != "" {
+				return fmt.Sprintf("%s (inside endpoints.%s)", problem, name)
+			}
+		}
+	}
+	return ""
+}
+
+// networksProblem says why a dynamic networks block can't be converted, or returns "".
+func networksProblem(body *hclwrite.Body) string {
+	for _, b := range dynamicNetworks(body) {
+		if _, ok, reason := tfhcl.BuildDynamicForListTokens(b, "networks"); !ok {
+			return "networks: " + reason
+		}
+	}
+	return ""
+}
+
+func dynamicNetworks(body *hclwrite.Body) []*hclwrite.Block {
+	var found []*hclwrite.Block
+	for _, b := range tfhcl.FindBlocksByType(body, "dynamic") {
+		if len(b.Labels()) > 0 && b.Labels()[0] == "networks" {
+			found = append(found, b)
+		}
+	}
+	return found
+}
+
 // convertNetworks turns networks { network = ... } blocks, static or dynamic,
-// into a networks list attribute. v4 also accepted the attribute form, which
-// v5 keeps as is.
+// into a networks list attribute, joined with concat() when there are both or
+// several dynamic ones. v4 also accepted the attribute form, which v5 keeps as
+// is. Call networksProblem first.
 func convertNetworks(body *hclwrite.Body) {
-	tfhcl.ConvertDynamicBlocksToForExpression(body, "networks")
-	tfhcl.ConvertBlocksToAttributeList(body, "networks", nil)
+	var lists []hclwrite.Tokens
+	for _, b := range dynamicNetworks(body) {
+		tokens, _, _ := tfhcl.BuildDynamicForListTokens(b, "networks")
+		lists = append(lists, tokens)
+		body.RemoveBlock(b)
+	}
+	switch len(lists) {
+	case 0:
+		tfhcl.ConvertBlocksToAttributeList(body, "networks", nil)
+		return
+	case 1:
+		body.SetAttributeRaw("networks", lists[0])
+	default:
+		body.SetAttributeRaw("networks", tfhcl.BuildConcatExpression(lists))
+	}
+	tfhcl.MergeStaticBlocksIntoAttribute(body, "networks", body.GetAttribute("networks").Expr().BuildTokens(nil))
 }
