@@ -65,6 +65,34 @@ tf-migrate converts `enabled` inside the resource, but references to `.enabled`
 in other expressions still expect a bool. Replace each one with
 `(<resource>.value == "on")`. Each warning names the reference and file.
 
+## Action required: re-import cloudflare_hostname_tls_setting with the v5 provider
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_hostname_tls_setting`
+
+The v5 provider can't upgrade v4 state for this resource. The v4 string
+`value` doesn't decode as v5's dynamic `value`, and v4 stored the setting name
+as `setting`, not `setting_id`. tf-migrate migrates the config, but the first
+v5 plan fails until you replace the state entry. For each resource, remove the
+v4 state entry with `terraform state rm`, then import it with the v5 provider.
+Where `state rm` isn't available, comment out the resource block, apply a
+`removed {}` block with `lifecycle { destroy = false }` using the v4 provider,
+then restore the resource and add the `import {}` block. The warning gives the import ID,
+`<zone_id>/<setting_id>/<hostname>`, with literal values filled in. The setting
+in Cloudflare doesn't change.
+
+## Review changed attribute reference: cloudflare_hostname_tls_setting
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_hostname_tls_setting`
+
+`id` still exists in v5, but it's the setting name (for example
+`min_tls_version`) instead of v4's checksum of the zone, hostname, and setting.
+It's no longer unique across hostnames. Check any expression that reads `.id`,
+especially one that uses it as a map key.
+
 ## Action required: add missing endpoints
 
 **Severity:** Warning
