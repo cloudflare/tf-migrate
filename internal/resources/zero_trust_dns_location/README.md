@@ -34,7 +34,7 @@ AttributeName("endpoints"): invalid JSON, expected "{", got "["
 
 The v5 resource also has no `MoveState`, so the `moved {}` block from `cloudflare_teams_location` fails with "The target resource implementation does not include move resource state support."
 
-tf-migrate's config output is correct for v5. Hold the apply until the provider ships a state upgrader for this resource.
+tf-migrate's config output is correct for v5. Hold the apply until the provider ships a state upgrader for this resource. If you're migrating from `cloudflare_teams_location`, also wait for the provider to support moving state from that name.
 
 ## References in other files
 
