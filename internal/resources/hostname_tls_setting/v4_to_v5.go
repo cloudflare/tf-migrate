@@ -54,6 +54,15 @@ func (m *V4ToV5Migrator) GetAttributeRenames() []transform.AttributeRename {
 	}
 }
 
+// GetInvalidAttributeReferences flags references to .id, which still exists in
+// v5 but means something else.
+func (m *V4ToV5Migrator) GetInvalidAttributeReferences() []transform.InvalidAttributeReference {
+	return []transform.InvalidAttributeReference{
+		{ResourceType: resourceType, Attribute: "id", ReviewOnly: true,
+			Suggestion: "In v5, id is the setting name (for example min_tls_version), not v4's checksum of the zone, hostname, and setting, so it isn't unique across hostnames. Check that expressions reading .id still work."},
+	}
+}
+
 func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite.Block) (*transform.TransformResult, error) {
 	body := block.Body()
 	tfhcl.RenameAttribute(body, "setting", "setting_id")
@@ -65,9 +74,13 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		literalOr(body, "hostname", "<hostname>"))
 
 	repeatHint := ""
-	if body.GetAttribute("for_each") != nil || body.GetAttribute("count") != nil {
-		repeatHint = "     This resource uses for_each or count: give the import block the same\n" +
-			"     for_each and import each instance (to = " + resourceType + "." + name + "[each.key]).\n"
+	switch {
+	case body.GetAttribute("for_each") != nil:
+		repeatHint = "     This resource uses for_each: give the import block the same for_each\n" +
+			"     and import each instance (to = " + resourceType + "." + name + "[each.key]).\n"
+	case body.GetAttribute("count") != nil:
+		repeatHint = "     This resource uses count: add one import block per instance, each with\n" +
+			"     its own ID (to = " + resourceType + "." + name + "[0], then [1], and so on).\n"
 	}
 
 	ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{

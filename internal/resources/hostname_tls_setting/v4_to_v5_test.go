@@ -101,6 +101,44 @@ func TestReimportWarning(t *testing.T) {
 	}
 }
 
+func TestRepeatedResourceImportHint(t *testing.T) {
+	cases := []struct {
+		name, meta, want, dontWant string
+	}{
+		{"for_each", "for_each = var.hostnames", "test[each.key]", "test[0]"},
+		{"count", "count = length(var.hostnames)", "test[0]", "each.key"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := `resource "cloudflare_hostname_tls_setting" "test" {
+  ` + tc.meta + `
+  zone_id  = var.zone_id
+  hostname = var.hostname
+  setting  = "http2"
+  value    = "on"
+}`
+			f, diags := hclwrite.ParseConfig([]byte(src), "main.tf", hcl.InitialPos)
+			if diags.HasErrors() {
+				t.Fatal(diags)
+			}
+			ctx := &transform.Context{FilePath: "main.tf"}
+			if _, err := NewV4ToV5Migrator().TransformConfig(ctx, f.Body().Blocks()[0]); err != nil {
+				t.Fatal(err)
+			}
+			if d := ctx.Diagnostics[0].Detail; !strings.Contains(d, tc.want) || strings.Contains(d, tc.dontWant) {
+				t.Fatalf("want %q and not %q in:\n%s", tc.want, tc.dontWant, d)
+			}
+		})
+	}
+}
+
+func TestInvalidAttributeReferences(t *testing.T) {
+	refs := NewV4ToV5Migrator().(transform.InvalidAttributeReferenceDetector).GetInvalidAttributeReferences()
+	if len(refs) != 1 || refs[0].Attribute != "id" || !refs[0].ReviewOnly {
+		t.Fatalf("unexpected invalid attribute references: %+v", refs)
+	}
+}
+
 func TestAttributeRenames(t *testing.T) {
 	renamer, ok := NewV4ToV5Migrator().(transform.AttributeRenamer)
 	if !ok {

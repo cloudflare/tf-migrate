@@ -82,6 +82,17 @@ then restore the resource and add the `import {}` block. The warning gives the i
 `<zone_id>/<setting_id>/<hostname>`, with literal values filled in. The setting
 in Cloudflare doesn't change.
 
+## Review changed attribute reference: cloudflare_hostname_tls_setting
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_hostname_tls_setting`
+
+`id` still exists in v5, but it's the setting name (for example
+`min_tls_version`) instead of v4's checksum of the zone, hostname, and setting.
+It's no longer unique across hostnames. Check any expression that reads `.id`,
+especially one that uses it as a map key.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning

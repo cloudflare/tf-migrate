@@ -44,6 +44,12 @@ import {
 
 For a resource with `for_each`, write one `import` block with the same `for_each` and `to = cloudflare_hostname_tls_setting.<name>[each.key]`.
 
+For a resource with `count`, write one `import` block per instance, each with its own ID: `to = cloudflare_hostname_tls_setting.<name>[0]`, then `[1]`, and so on.
+
+## References to `id`
+
+v4's `id` is a checksum of the zone, hostname, and setting. v5's `id` is the setting name, so two hostnames with the same setting have the same `id`. tf-migrate leaves `.id` references as written and warns about each one, so you can check that the expression still works.
+
 ## `cloudflare_hostname_tls_setting_ciphers`
 
 v4 manages cipher suites with a separate resource, `cloudflare_hostname_tls_setting_ciphers`. v5 has no such resource. Ciphers are a `cloudflare_hostname_tls_setting` with `setting_id = "ciphers"` and a list `value`, and v4's `ports` has no v5 equivalent. tf-migrate doesn't migrate `cloudflare_hostname_tls_setting_ciphers` yet.
