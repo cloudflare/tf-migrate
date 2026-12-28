@@ -68,6 +68,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/turnstile_widget"
 	"github.com/cloudflare/tf-migrate/internal/resources/url_normalization_settings"
 	"github.com/cloudflare/tf-migrate/internal/resources/worker_route"
+	"github.com/cloudflare/tf-migrate/internal/resources/workers_cron_trigger"
 	"github.com/cloudflare/tf-migrate/internal/resources/workers_custom_domain"
 	"github.com/cloudflare/tf-migrate/internal/resources/workers_for_platforms_dispatch_namespace"
 	"github.com/cloudflare/tf-migrate/internal/resources/workers_kv"
@@ -88,6 +89,7 @@ import (
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_device_profiles"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_dex_test"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_dlp_custom_profile"
+	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_dns_location"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_gateway_certificate"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_gateway_policy"
 	"github.com/cloudflare/tf-migrate/internal/resources/zero_trust_gateway_settings"
@@ -183,6 +185,7 @@ func RegisterAllMigrations() {
 	turnstile_widget.NewV4ToV5Migrator()
 	url_normalization_settings.NewV4ToV5Migrator()
 	worker_route.NewV4ToV5Migrator()
+	workers_cron_trigger.NewV4ToV5Migrator()
 	workers_custom_domain.NewV4ToV5Migrator()
 	workers_kv.NewV4ToV5Migrator()
 	workers_kv_namespace.NewV4ToV5Migrator()
@@ -204,6 +207,7 @@ func RegisterAllMigrations() {
 	zero_trust_split_tunnel.NewV4ToV5Migrator()
 	zero_trust_dex_test.NewV4ToV5Migrator()
 	zero_trust_dlp_custom_profile.NewV4ToV5Migrator()
+	zero_trust_dns_location.NewV4ToV5Migrator()
 	zero_trust_gateway_certificate.NewV4ToV5Migrator()
 	zero_trust_gateway_policy.NewV4ToV5Migrator()
 	zero_trust_gateway_settings.NewV4ToV5Migrator()

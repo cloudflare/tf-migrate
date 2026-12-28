@@ -93,6 +93,53 @@ in Cloudflare doesn't change.
 It's no longer unique across hostnames. Check any expression that reads `.id`,
 especially one that uses it as a map key.
 
+## Action required: add missing endpoints
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_dns_location`
+
+v5 requires `ipv4`, `ipv6`, `doh`, and `dot` inside `endpoints`. The warning
+names the ones the v4 configuration left out. Add each with the setting the
+location has today, for example `ipv6 = { enabled = false }`. The v4 provider
+failed on a partial `endpoints` block, so this mostly affects configurations
+that were never applied.
+
+## Action required: rewrite dynamic blocks on cloudflare_zero_trust_dns_location
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_dns_location`
+
+tf-migrate left a block in place because it can't convert it: a dynamic
+`endpoints` block, a dynamic `ipv4`, `ipv6`, `doh`, or `dot` block inside
+`endpoints`, or a dynamic `networks` block without `for_each` or `content`. v5
+expects attributes, so the configuration won't validate until you rewrite it.
+Carry over `require_token` when you do, since leaving it out can weaken
+authentication.
+
+## Unknown attribute reference: cloudflare_zero_trust_dns_location
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_dns_location`
+
+v5 removed `anonymized_logs_enabled`, so references to it need to go. v5 also
+makes `endpoints` and its `ipv4`, `ipv6`, `doh`, and `dot` entries single
+objects. References like `.endpoints[0].doh[0].enabled` become
+`.endpoints.doh.enabled`.
+
+## Review changed attribute reference: cloudflare_workers_cron_trigger
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_workers_cron_trigger`
+
+v5 `schedules` entries are `{ cron }` objects instead of strings. Expressions
+that read `.schedules` as a list of cron strings need `.cron`, for example
+`[for s in <resource>.schedules : s.cron]`. Consumers that only count the
+entries can stay as they are.
+
 ## Action required: review Gateway policy precedence
 
 **Severity:** Warning
@@ -290,3 +337,31 @@ once, through whichever path reaches it, so the shared file itself now holds
 the v5 configuration. Every other configuration that links to it sees the
 change. Before you commit, check that none of them still use the v4 provider.
 If any do, copy the file into this configuration instead of linking it.
+
+## Action required: remove references to resources phase 1 comments out
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zone_settings_override`, `cloudflare_workers_secret`, and
+any other resource migrated in two phases
+
+Phase 1 comments the resource out and adds a `removed` block. Any output,
+local, `depends_on` or `import` in the same module that still refers to it
+makes the v4 plan fail with `Reference to undeclared resource`. Each warning
+names the reference, file and line. Remove or comment out each one before you
+apply phase 1. After phase 2, point it at the resources that replace it: a
+`cloudflare_zone_settings_override.<name>` becomes one
+`cloudflare_zone_setting.<name>_<setting_id>` per setting.
+
+## Action required: update references to resources the migration removed
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zone_settings_override`, `cloudflare_workers_secret`, and
+any other resource migrated in two phases
+
+The full migration (phase 2, or `--skip-phase-check`) replaced or dropped the
+resource, but a reference to it is still in the module, so the plan fails with
+`Reference to undeclared resource`. Point each one at the resource that
+replaces it. An expression over the whole resource, such as `length()` or
+`.id`, has no single replacement and needs a decision.
