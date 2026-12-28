@@ -64,6 +64,8 @@ The [Resource Support by Provider Version](#resource-support-by-provider-version
 
 `cloudflare_zero_trust_dns_location` is left out too: no released provider can upgrade its v4 state, so it fails at every version above (footnote 9).
 
+`cloudflare_workers_cron_trigger` is left out too: no released provider can upgrade its v4 state, so it fails at every version above (footnote 11).
+
 > **Empirically confirmed, not just inferred:** we live-tested a direct v4.52.5 → v5.19.1 migration of `cloudflare_ruleset` and `cloudflare_api_token` against real Cloudflare infrastructure. `ruleset` applied with zero references to `asset_name`/`content_converter` anywhere in plan, apply, or error output. The only failure was the already-known, already-documented `api_token` swap bug above — confirming it's unrelated to v4 source version.
 
 ### Prerequisites
@@ -155,6 +157,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 | **Workers** | `cloudflare_worker_script` / `cloudflare_workers_script` | `cloudflare_workers_script` | resource |
 | | `cloudflare_worker_route` / `cloudflare_workers_route` | `cloudflare_workers_route` | resource |
 | | `cloudflare_worker_domain` / `cloudflare_workers_domain` | `cloudflare_workers_custom_domain` | resource |
+| | `cloudflare_worker_cron_trigger` / `cloudflare_workers_cron_trigger` | `cloudflare_workers_cron_trigger` | resource |
 | | `cloudflare_workers_kv` | `cloudflare_workers_kv` | resource |
 | | `cloudflare_workers_kv_namespace` | `cloudflare_workers_kv_namespace` | resource |
 | | `cloudflare_workers_for_platforms_namespace` / `cloudflare_workers_for_platforms_dispatch_namespace` | `cloudflare_workers_for_platforms_dispatch_namespace` | resource |
@@ -198,7 +201,7 @@ tf-migrate migrate --source-version v4 --target-version v5 --skip-version-check
 
 ### Resource Support by Provider Version
 
-Every resource above except `cloudflare_total_tls` and the Email Routing resources has been live-tested end-to-end (apply v4 config → migrate → apply v5 config → verify stable state, against real Cloudflare infrastructure) against each validated target version in [Supported Migration Paths](#supported-migration-paths). The table below shows per-resource, per-version results — ✅ means confirmed clean with no unexpected drift; ❌ means migration fails or produces unresolved drift at that version; N/A means the resource requires infrastructure no test environment has and was excluded from testing entirely. `cloudflare_total_tls` and the Email Routing resources aren't in the per-version table until an e2e run confirms them: `cloudflare_total_tls`'s config migration is a no-op, and its state upgrade was checked with `plan -refresh=false` against v5.19.1 through v5.30.0; the Email Routing resources are waiting on a full matrix run. Provider v5.23.0 through v5.25.0 can't plan `cloudflare_email_routing_settings` at all, migrated or not: `support_subaddress` is in the resource model but not the schema, so every plan fails with `Value Conversion Error`. Use v5.26.0 or later for that resource.
+Every resource above except `cloudflare_total_tls`, the Email Routing resources, `cloudflare_workers_cron_trigger`, and `cloudflare_zero_trust_dns_location` has been live-tested end-to-end (apply v4 config → migrate → apply v5 config → verify stable state, against real Cloudflare infrastructure) against each validated target version in [Supported Migration Paths](#supported-migration-paths). `cloudflare_workers_cron_trigger` and `cloudflare_zero_trust_dns_location` were checked by planning hand-written v4 state instead, since no released provider can upgrade their state (footnotes 11 and 9). The table below shows per-resource, per-version results — ✅ means confirmed clean with no unexpected drift; ❌ means migration fails or produces unresolved drift at that version; N/A means the resource requires infrastructure no test environment has and was excluded from testing entirely. `cloudflare_total_tls` and the Email Routing resources aren't in the per-version table until an e2e run confirms them: `cloudflare_total_tls`'s config migration is a no-op, and its state upgrade was checked with `plan -refresh=false` against v5.19.1 through v5.30.0; the Email Routing resources are waiting on a full matrix run. Provider v5.23.0 through v5.25.0 can't plan `cloudflare_email_routing_settings` at all, migrated or not: `support_subaddress` is in the resource model but not the schema, so every plan fails with `Value Conversion Error`. Use v5.26.0 or later for that resource.
 
 **This grid reflects migrating from Cloudflare Provider v4.52.8 or v4.52.9** (the current latest v4 release). If you're specifically pinned to **v4.52.5, v4.52.6, or v4.52.7**, `cloudflare_ruleset`'s row below is more pessimistic than your real result — see footnote 5 for the confirmed, better outcome for that source range. Every other row is identical regardless of which v4.52.x version you start from.
 
@@ -266,6 +269,7 @@ Every resource above except `cloudflare_total_tls` and the Email Routing resourc
 | **Workers** | `cloudflare_workers_script` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_route` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_custom_domain`⁸ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| | `cloudflare_workers_cron_trigger` | ❌¹¹ | ❌¹¹ | ❌¹¹ | ❌¹¹ | ❌¹¹ | ❌¹¹ | ❌¹¹ |
 | | `cloudflare_workers_kv` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_kv_namespace` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | `cloudflare_workers_for_platforms_dispatch_namespace` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -310,6 +314,8 @@ Every resource above except `cloudflare_total_tls` and the Email Routing resourc
 7. Before v5.30.0 the provider can't upgrade v4 state for an address map with `ips` and plans a replacement when `ips` or `memberships` change ([provider #7299](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7299)); v5.30.0 upgrades the state and updates both in place. Excluded from the matrix before v5.30.0. The e2e fixture is an address map with no IPs or memberships. See [`internal/resources/address_map/README.md`](internal/resources/address_map/README.md).
 8. ✅ covers configs written with `cloudflare_worker_domain`. tf-migrate also migrates the plural v4 alias `cloudflare_workers_domain` and writes a `moved {}` block for it, but no released v5 provider, up to and including v5.30.0, can move state from that name: the resource's `MoveState` only accepts `cloudflare_worker_domain`, so plan fails on the alias's `moved {}` block until the provider accepts both names. tf-migrate warns about each such block with a `removed {}` plus `import {}` workaround; see [DIAGNOSTICS.md](DIAGNOSTICS.md#action-required-replace-the-moved-block-for-cloudflare_workers_custom_domain). This comes from reading the provider source, not from a live run.
 9. No released provider can upgrade v4 DNS location state: v4 stores `endpoints` and its `ipv4`, `ipv6`, `doh`, and `dot` entries as one-element lists, and v5 decodes them as objects, so the upgrade fails. v5 also can't move state from `cloudflare_teams_location`. tf-migrate migrates the config, but the apply fails until the provider ships a state upgrader. Confirmed by planning hand-written v4 state without refresh against every version in this grid and v5.19.0; excluded from the matrix. See [`internal/resources/zero_trust_dns_location/README.md`](internal/resources/zero_trust_dns_location/README.md).
+<!-- New list, so this renders as 11. -->
+11. No released provider can upgrade v4 cron trigger state: v4 stores `schedules` as a set of strings and v5 decodes it as a list of `{ cron }` objects, so the upgrade fails. v5 also can't move state from `cloudflare_worker_cron_trigger`. tf-migrate migrates the config, but the apply fails until the provider ships a state upgrader. Confirmed by planning hand-written v4 state without refresh against every version in this grid and v5.19.0; excluded from the matrix. See [`internal/resources/workers_cron_trigger/README.md`](internal/resources/workers_cron_trigger/README.md).
 
 </details>
 
