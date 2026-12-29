@@ -148,6 +148,7 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 			var owner *entry
 			var ownerFiles []string // more than one when the kept resource is in a pair
 			var covered configfiles.CLI
+			var keptValue string // the copy that conflicts with the argo value, if any does
 			for i := range owners {
 				o := owners[i]
 				if o.rec.ZoneID != a.rec.ZoneID || o.rec.Iteration != a.rec.Iteration || !together(a.path, o.path) {
@@ -159,6 +160,9 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 				if o.rec.Name == owner.rec.Name {
 					ownerFiles = append(ownerFiles, o.path)
 					covered |= loadedBy[o.path]
+					if keptValue == "" || keptValue == a.rec.Value {
+						keptValue = o.rec.Value
+					}
 				}
 			}
 			argoAddr := argoTieredCachingType + "." + a.rec.Name
@@ -253,14 +257,14 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 				"the setting has one owner. %s",
 				a.rec.ArgoName, owner.rec.Name, a.rec.ZoneID, ownerAddr, how)
 			summary := fmt.Sprintf("Merged duplicate tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName)
-			if a.rec.Value != owner.rec.Value {
+			if a.rec.Value != keptValue {
 				summary = fmt.Sprintf("Action required: conflicting tiered caching for cloudflare_argo.%s", a.rec.ArgoName)
 				detail += fmt.Sprintf("\n\nThe two disagreed: cloudflare_argo.%s had tiered_caching = %s, and "+
 					"cloudflare_tiered_cache.%s implies value = %s. %s keeps value = %s. In v4 each apply "+
 					"overwrote the other, so the zone has whichever applied last. Check that %s is the "+
 					"value you want before applying.",
-					a.rec.ArgoName, a.rec.Value, owner.rec.Name, owner.rec.Value, ownerAddr, owner.rec.Value,
-					owner.rec.Value)
+					a.rec.ArgoName, a.rec.Value, owner.rec.Name, keptValue, ownerAddr, keptValue,
+					keptValue)
 			}
 			out = append(out, &hcl.Diagnostic{Severity: hcl.DiagWarning, Summary: summary, Detail: detail})
 		}

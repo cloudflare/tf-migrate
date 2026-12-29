@@ -712,7 +712,7 @@ git commit -m "migrate your-workspace from cloudflare provider v4 to v5"
 
 The commit should include:
 - All modified `.tf` and `.tofu` files
-- Updated `main.tf` with the new provider version (updated automatically by tf-migrate)
+- The file with your `required_providers` block (for example `main.tf` or `versions.tofu`), with the new provider version (updated automatically by tf-migrate)
 - Updated `.terraform.lock.hcl` with v5 hashes
 
 #### 5. Push and let Atlantis plan
@@ -743,7 +743,7 @@ This is the most common mistake when migrating an Atlantis workspace. Always reg
 | 3. Run tf-migrate again (if phase 1 ran) | Local | Confirm apply succeeded, complete full v5 migration |
 | (if app-scoped Access policies) | Local → Git → Atlantis | Record MR, `make-access-policies-reusable --check`, remove-from-state MR, `make-access-policies-reusable`, then v5 MR. See [Phased Migration (app-scoped Access policies)](#phased-migration-app-scoped-access-policies) |
 | 4. `terraform init -upgrade -backend=false` | Local | Regenerate lock file with v5 hashes |
-| 5. Commit all changes | Local | `.tf` and `.tofu` files + `main.tf` + `.terraform.lock.hcl` |
+| 5. Commit all changes | Local | `.tf` and `.tofu` files (including the one with `required_providers`) + `.terraform.lock.hcl` |
 | 6. Push | Git | Atlantis picks up the v5 lock file and plans |
 
 ---

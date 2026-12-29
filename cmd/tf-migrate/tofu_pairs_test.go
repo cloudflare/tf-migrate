@@ -188,6 +188,10 @@ func TestTofuPair_ModuleImportsDiffer(t *testing.T) {
 			"main.tf": callerNoArg, "mod/zone.tf": resourceOnly,
 			"mod/variables.tf": def("z-1"), "mod/variables.tofu": def("z-2"),
 		},
+		"a pair and an unpaired .tofu file": {
+			"main.tf": caller, "mod/zone.tf": settingsModule, "mod/zone.tofu": settingsModule,
+			"mod/extra.tofu": strings.Replace(resourceOnly, `"s"`, `"extra"`, 1),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := writeTree(t, files)
@@ -205,6 +209,18 @@ func TestTofuPair_ModuleImportsDiffer(t *testing.T) {
 		})
 		migrateTree(t, dir)
 		assert.Equal(t, 1, importCount(readFile(t, filepath.Join(dir, "main.tf"))))
+		assert.Equal(t, 2, importCount(readFile(t, filepath.Join(dir, "main.tofu"))))
+	})
+
+	t.Run("a caller pair and an unpaired .tofu file in the child", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{
+			"main.tf": caller, "main.tofu": caller, "mod/zone.tf": settingsModule,
+			"mod/extra.tofu": strings.Replace(resourceOnly, `"s"`, `"extra"`, 1),
+		})
+		migrateTree(t, dir)
+		got := readFile(t, filepath.Join(dir, "main.tf"))
+		assert.Equal(t, 1, importCount(got), got)
+		assert.NotContains(t, got, "extra_always_use_https")
 		assert.Equal(t, 2, importCount(readFile(t, filepath.Join(dir, "main.tofu"))))
 	})
 
@@ -238,6 +254,12 @@ func TestTofuPair_TieredCachingDiffers(t *testing.T) {
 			assert.Contains(t, s, "Check for a second tiered caching resource for cloudflare_argo.a")
 		})
 	}
+	t.Run("only one copy conflicts with the argo value", func(t *testing.T) {
+		off := strings.Replace(tiered, `"generic"`, `"off"`, 1)
+		dir := writeTree(t, map[string]string{"argo.tf": argo, "cache.tf": tiered, "cache.tofu": off})
+		diags := migrateTree(t, dir)
+		assert.Contains(t, summaries(diags), "conflicting tiered caching for cloudflare_argo.a")
+	})
 	t.Run("OpenTofu only, without pairs", func(t *testing.T) {
 		dir := writeTree(t, map[string]string{"argo.tf": argo, "cache.tofu": tiered})
 		migrateTree(t, dir)

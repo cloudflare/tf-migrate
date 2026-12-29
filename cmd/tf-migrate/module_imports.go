@@ -208,9 +208,9 @@ func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diag
 // importsForCall builds the import blocks for one module call, or returns why
 // it can't. owners holds the file of each import.
 func importsForCall(imports []*hclwrite.Block, owners []*migratedFile, c moduleCall, childFiles []*migratedFile, loadedBy map[string]configfiles.CLI) ([]*hclwrite.Block, string) {
-	// Without a pair in the child, OpenTofu loads all its files and Terraform
-	// a subset, so there is one set of imports.
-	views := []configfiles.CLI{configfiles.Terraform | configfiles.OpenTofu}
+	// Without a pair in the child, one set of imports is enough: those in the
+	// child files loaded by any CLI that loads the caller.
+	views := []configfiles.CLI{loadedBy[c.file.path]}
 	for _, mf := range childFiles {
 		if configfiles.Paired(loadedBy, mf.path) {
 			views = nil
@@ -227,7 +227,6 @@ func importsForCall(imports []*hclwrite.Block, owners []*migratedFile, c moduleC
 	var out []*hclwrite.Block
 	text := map[string]string{} // to -> block source
 	seen := map[string]int{}    // to -> number of views that have it
-	paired := map[string]bool{} // to -> its file is one of a pair
 	for _, view := range views {
 		var visible []*migratedFile
 		for _, mf := range childFiles {
@@ -257,11 +256,10 @@ func importsForCall(imports []*hclwrite.Block, owners []*migratedFile, c moduleC
 			}
 			text[to] = src
 			seen[to]++
-			paired[to] = paired[to] || configfiles.Paired(loadedBy, owners[i].path)
 		}
 	}
-	for to, n := range seen {
-		if paired[to] && n != len(views) {
+	for _, n := range seen {
+		if n != len(views) {
 			return nil, differ
 		}
 	}
