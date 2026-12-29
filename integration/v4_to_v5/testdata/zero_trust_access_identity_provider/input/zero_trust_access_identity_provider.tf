@@ -252,3 +252,19 @@ data "cloudflare_access_identity_provider" "azure_by_name" {
   account_id = var.cloudflare_account_id
   name       = cloudflare_access_identity_provider.azure.name
 }
+
+# One-time PIN with scim_config, which v5 rejects for this type.
+# count = 0 so this is never applied to the API in e2e runs.
+resource "cloudflare_access_identity_provider" "otp_scim" {
+  count      = 0
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} One-time PIN SCIM"
+  type       = "onetimepin"
+
+  scim_config {
+    enabled                  = false
+    group_member_deprovision = false
+    seat_deprovision         = false
+    user_deprovision         = false
+  }
+}

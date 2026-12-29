@@ -4,6 +4,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
@@ -77,6 +78,11 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		tfhcl.RenameAndWrapInArray(configBody, "idp_public_cert", "idp_public_certs")
 	})
 
+	// v5 rejects scim_config on a onetimepin provider, which v4 accepted.
+	if tfhcl.ExtractStringFromAttribute(body.GetAttribute("type")) == "onetimepin" {
+		m.dropScimConfig(ctx, body, resourceName)
+	}
+
 	// 2. Convert scim_config block to attribute (with preprocessing).
 	// Same as config: v4 only ever read scim_config.0.
 	droppedScim := tfhcl.ConvertBlocksToAttributeKeepFirst(body, "scim_config", "scim_config", func(scimBlock *hclwrite.Block) {
@@ -137,4 +143,33 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		Blocks:         resultBlocks,
 		RemoveOriginal: true,
 	}, nil
+}
+
+// dropScimConfig removes scim_config, and warns when it set anything other than
+// false, since that setting is then gone from the configuration.
+func (m *V4ToV5Migrator) dropScimConfig(ctx *transform.Context, body *hclwrite.Body, resourceName string) {
+	inert := !tfhcl.HasDynamicBlockFor(body, "scim_config")
+	for _, scim := range tfhcl.FindBlocksByType(body, "scim_config") {
+		for _, attr := range scim.Body().Attributes() {
+			if strings.TrimSpace(string(attr.Expr().BuildTokens(nil).Bytes())) != "false" {
+				inert = false
+			}
+		}
+	}
+
+	tfhcl.RemoveBlocksByType(body, "scim_config")
+	for dyn := tfhcl.FindDynamicBlockFor(body, "scim_config"); dyn != nil; dyn = tfhcl.FindDynamicBlockFor(body, "scim_config") {
+		body.RemoveBlock(dyn)
+	}
+
+	if inert {
+		return
+	}
+	ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+		Severity: hcl.DiagWarning,
+		Summary:  fmt.Sprintf("scim_config dropped from cloudflare_zero_trust_access_identity_provider.%s", resourceName),
+		Detail: "v5 does not accept scim_config on an identity provider whose type is onetimepin, " +
+			"so the block was removed. It set at least one value other than false.\n\n" +
+			"Confirm that nothing depends on SCIM for this identity provider.",
+	})
 }

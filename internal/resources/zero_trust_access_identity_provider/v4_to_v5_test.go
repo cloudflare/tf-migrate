@@ -302,3 +302,57 @@ func TestMultipleConfigBlocksKeepsFirst(t *testing.T) {
 	}
 	assert.True(t, warned, "dropping a config block must be reported, got: %v", ctx.Diagnostics)
 }
+
+func TestOneTimePinScimConfig(t *testing.T) {
+	config := func(idpType, scim string) string {
+		return `resource "cloudflare_zero_trust_access_identity_provider" "otp" {
+  account_id = "account123"
+  name       = "One-time PIN"
+  type       = ` + idpType + `
+` + scim + `}`
+	}
+	const allFalse = `
+  scim_config {
+    enabled                  = false
+    group_member_deprovision = false
+    seat_deprovision         = false
+    user_deprovision         = false
+  }
+`
+	const enabled = `
+  scim_config {
+    enabled = true
+  }
+`
+	const dynamic = `
+  dynamic "scim_config" {
+    for_each = var.scim
+    content {
+      enabled = scim_config.value
+    }
+  }
+`
+	for _, tc := range []struct {
+		name, idpType, scim string
+		wantKept, wantWarn  bool
+	}{
+		{"all false is dropped silently", `"onetimepin"`, allFalse, false, false},
+		{"a value other than false is dropped with a warning", `"onetimepin"`, enabled, false, true},
+		{"a dynamic block is dropped with a warning", `"onetimepin"`, dynamic, false, true},
+		{"no scim_config", `"onetimepin"`, "", false, false},
+		{"another type keeps it", `"okta"`, allFalse, true, false},
+		{"a type that isn't a literal keeps it", `var.onetimepin`, allFalse, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file, diags := hclwrite.ParseConfig([]byte(config(tc.idpType, tc.scim)), "test.tf", hcl.InitialPos)
+			require.False(t, diags.HasErrors())
+			ctx := &transform.Context{}
+			result, err := NewV4ToV5Migrator().TransformConfig(ctx, file.Body().Blocks()[0])
+			require.NoError(t, err)
+
+			out := string(result.Blocks[0].BuildTokens(nil).Bytes())
+			assert.Equal(t, tc.wantKept, strings.Contains(out, "scim_config"), out)
+			assert.Equal(t, tc.wantWarn, len(ctx.Diagnostics) == 1, ctx.Diagnostics)
+		})
+	}
+}
