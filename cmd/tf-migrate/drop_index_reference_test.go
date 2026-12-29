@@ -88,7 +88,7 @@ output "other"     { value = cloudflare_zero_trust_access_application.saas.domai
 
 // A v4 guard like length(x.saas_app) > 0 counted a block list of zero or one
 // items. In v5 the attribute is a nullable object, and length() errors on null,
-// so the guard becomes a null check.
+// so the guard counts a splat, which is empty for null and one item otherwise.
 func TestDropIndexAttributeLengthGuards(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "main.tf")
@@ -135,13 +135,13 @@ output "local"   { value = length(local.saas_app) }
 	got := string(b)
 
 	for _, want := range []string{
-		`value = (cloudflare_zero_trust_access_application.app.saas_app == null ? 0 : 1) > 0 ? cloudflare_zero_trust_access_application.app.saas_app.client_id : null }`,
-		`value = (cloudflare_zero_trust_access_application.legacy.saas_app == null ? 0 : 1) == 0 }`,
-		`value = (cloudflare_zero_trust_access_application.counted[1].saas_app == null ? 0 : 1) }`,
-		`a.saas_app.client_id if (a.saas_app == null ? 0 : 1) > 0]`,
-		`value = (cloudflare_zero_trust_access_application.app.scim_config == null ? 0 : 1) }`,
-		`value = (cloudflare_zero_trust_access_application.app.cors_headers == null ? 0 : 1) }`,
-		`value = (cloudflare_zero_trust_access_application.app.landing_page_design == null ? 0 : 1) }`,
+		`value = length(cloudflare_zero_trust_access_application.app.saas_app[*]) > 0 ? cloudflare_zero_trust_access_application.app.saas_app.client_id : null }`,
+		`value = length(cloudflare_zero_trust_access_application.legacy.saas_app[*]) == 0 }`,
+		`value = length(cloudflare_zero_trust_access_application.counted[1].saas_app[*]) }`,
+		`a.saas_app.client_id if length(a.saas_app[*]) > 0]`,
+		`value = length(cloudflare_zero_trust_access_application.app.scim_config[*]) }`,
+		`value = length( cloudflare_zero_trust_access_application.app.cors_headers[*] ) }`,
+		`value = length(cloudflare_zero_trust_access_application.app.landing_page_design[*]) }`,
 		// Not a guard on the attribute itself, or not one we can rewrite safely.
 		`value = length(cloudflare_zero_trust_access_application.app.cors_headers.allowed_methods) }`,
 		`value = length(cloudflare_zero_trust_access_application.counted[*].saas_app) }`,
@@ -150,6 +150,41 @@ output "local"   { value = length(local.saas_app) }
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+// The rewrite only touches the attribute name, so a "*" inside an index isn't
+// taken for a splat, and references inside the index are still rewritten.
+func TestDropIndexAttributeLengthGuards_Index(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main.tf")
+	input := `output "star"  { value = length(cloudflare_zero_trust_access_application.apps["*.example.com"].saas_app) }
+output "math"  { value = length(cloudflare_zero_trust_access_application.apps[count.index * 2].saas_app) }
+output "inner" { value = length(cloudflare_zero_trust_access_application.apps[data.cloudflare_zones.main.zones[0].name].saas_app) }
+output "both"  { value = length(cloudflare_zero_trust_access_application.apps[cloudflare_zero_trust_access_application.x.saas_app[0].name].saas_app) > 0 }
+output "attr"  { value = length(cloudflare_zero_trust_access_application.apps.*.saas_app) }
+`
+	want := `output "star"  { value = length(cloudflare_zero_trust_access_application.apps["*.example.com"].saas_app[*]) }
+output "math"  { value = length(cloudflare_zero_trust_access_application.apps[count.index * 2].saas_app[*]) }
+output "inner" { value = length(cloudflare_zero_trust_access_application.apps[data.cloudflare_zones.main.result[0].name].saas_app[*]) }
+output "both"  { value = length(cloudflare_zero_trust_access_application.apps[cloudflare_zero_trust_access_application.x.saas_app.name].saas_app[*]) > 0 }
+output "attr"  { value = length(cloudflare_zero_trust_access_application.apps.*.saas_app) }
+`
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{configDir: filepath.Dir(path), sourceVersion: "v4", targetVersion: "v5"}
+	// The second run checks that migrated guards are left alone.
+	for i := 0; i < 2; i++ {
+		if _, err := applyGlobalPostprocessing(newTestLogger(), cfg, []string{path}); err != nil {
+			t.Fatalf("applyGlobalPostprocessing failed: %v", err)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(b); got != want {
+			t.Errorf("run %d: want:\n%s\ngot:\n%s", i+1, want, got)
 		}
 	}
 }
