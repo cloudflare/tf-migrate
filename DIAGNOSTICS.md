@@ -65,6 +65,28 @@ tf-migrate converts `enabled` inside the resource, but references to `.enabled`
 in other expressions still expect a bool. Replace each one with
 `(<resource>.value == "on")`. Each warning names the reference and file.
 
+## Action required: rewrite dynamic rules on cloudflare_cloud_connector_rules
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_cloud_connector_rules`
+
+tf-migrate left the `rules` blocks in place because it can't convert one of
+them: a rule has a nested `dynamic "parameters"` block, or a `dynamic "rules"`
+block has no `for_each` or `content`. v5 expects `rules` to be a list
+attribute, so the configuration won't validate until you rewrite the blocks.
+The warning has an example.
+
+## Review changed attribute reference: cloudflare_cloud_connector_rules
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_cloud_connector_rules`
+
+v5 renames each rule's `provider` field to `cloud_connector_rules_provider`.
+Update expressions that read `.provider` from `rules` entries. Consumers that
+read other rule fields, or only count the rules, can stay as they are.
+
 ## Action required: re-import cloudflare_hostname_tls_setting with the v5 provider
 
 **Severity:** Warning
