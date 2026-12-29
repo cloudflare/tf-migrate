@@ -287,3 +287,41 @@ resource "cloudflare_zero_trust_access_application" "scim" {
 
 ---
 
+### Example 6: Dynamic Blocks
+
+`dynamic` blocks for `destinations`, `footer_links`, `cors_headers`, and `landing_page_design` become expressions.
+
+**v4 Configuration:**
+```hcl
+dynamic "destinations" {
+  for_each = var.domains
+  content {
+    uri = destinations.value
+  }
+}
+
+dynamic "cors_headers" {
+  for_each = length(var.allowed_origins) > 0 ? [1] : []
+  content {
+    allowed_origins = var.allowed_origins
+    allowed_methods = ["GET"]
+  }
+}
+```
+
+**v5 Configuration (After Migration):**
+```hcl
+destinations = length(var.domains) > 0 ? [for k, v in var.domains : {
+  uri = v
+}] : null
+
+cors_headers = length(var.allowed_origins) > 0 ? {
+  allowed_origins = var.allowed_origins
+  allowed_methods = ["GET"]
+} : null
+```
+
+**What Changed:**
+- When `for_each` is empty, v4 generated no block, so the attribute is `null`. v5 treats `[]` as set, and rejects `destinations = []` next to `self_hosted_domains`
+- An object whose `for_each` isn't a plain on/off condition becomes `one([for ...])`, which fails at plan time if there is more than one element
+- Blocks that can't be converted are left in place with a warning ([DIAGNOSTICS.md](../../../DIAGNOSTICS.md#dynamic-block-not-migrated-on-an-access-application-or-load-balancer-monitor))

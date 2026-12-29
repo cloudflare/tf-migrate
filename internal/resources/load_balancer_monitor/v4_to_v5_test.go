@@ -3,7 +3,13 @@ package load_balancer_monitor
 import (
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/cloudflare/tf-migrate/internal/testhelpers"
+	"github.com/cloudflare/tf-migrate/internal/transform"
 )
 
 func TestV4ToV5Transformation(t *testing.T) {
@@ -109,4 +115,29 @@ func TestV4ToV5Transformation(t *testing.T) {
 		testhelpers.RunConfigTransformTests(t, tests, migrator)
 	})
 
+}
+
+func TestDynamicHeaderLeftInPlaceWarns(t *testing.T) {
+	const input = `resource "cloudflare_load_balancer_monitor" "m" {
+  header {
+    header = "Host"
+    values = ["example.com"]
+  }
+  dynamic "header" {
+    for_each = var.headers
+    content {
+      header = header.key
+      values = header.value
+    }
+  }
+}
+`
+	file, diags := hclwrite.ParseConfig([]byte(input), "test.tf", hcl.InitialPos)
+	require.False(t, diags.HasErrors())
+	ctx := &transform.Context{}
+	_, err := NewV4ToV5Migrator().TransformConfig(ctx, file.Body().Blocks()[0])
+	require.NoError(t, err)
+	require.Len(t, ctx.Diagnostics, 1)
+	assert.Equal(t, `dynamic "header" not migrated on cloudflare_load_balancer_monitor.m`, ctx.Diagnostics[0].Summary)
+	assert.Equal(t, input, string(file.Bytes()))
 }

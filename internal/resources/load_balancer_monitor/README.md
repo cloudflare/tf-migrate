@@ -198,3 +198,24 @@ resource "cloudflare_load_balancer_monitor" "redirect" {
 
 ---
 
+### Example 5: Dynamic Headers
+
+**v4 Configuration:**
+```hcl
+dynamic "header" {
+  for_each = var.headers
+  content {
+    header = header.key
+    values = header.value
+  }
+}
+```
+
+**v5 Configuration (After Migration):**
+```hcl
+header = length(var.headers) > 0 ? { for k, v in var.headers : k => v } : null
+```
+
+**What Changed:**
+- `dynamic "header"` becomes a `for` expression, or `<condition> ? { "Host" = [...] } : null` when `for_each` only switches the block on or off
+- A `dynamic "header"` next to another `header` block is left in place with a warning ([DIAGNOSTICS.md](../../../DIAGNOSTICS.md#dynamic-block-not-migrated-on-an-access-application-or-load-balancer-monitor))

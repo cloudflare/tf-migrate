@@ -1,6 +1,9 @@
 package load_balancer_monitor
 
 import (
+	"fmt"
+
+	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal"
@@ -40,6 +43,23 @@ func (m *V4ToV5Migrator) GetResourceRename() ([]string, string) {
 
 func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite.Block) (*transform.TransformResult, error) {
 	body := block.Body()
+
+	if tfhcl.HasDynamicBlockFor(body, "header") {
+		if reason := tfhcl.ConvertDynamicBlockToMap(body, "header", "header", "values"); reason != "" {
+			ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+				Severity: hcl.DiagWarning,
+				Summary:  fmt.Sprintf("dynamic \"header\" not migrated on cloudflare_load_balancer_monitor.%s", tfhcl.GetResourceName(block)),
+				Detail: fmt.Sprintf("The header blocks could not be converted automatically: %s.\n\n"+
+					"They have been left in place, but v5 expects a map attribute, so the configuration will not "+
+					"validate until they are rewritten by hand, for example:\n\n"+
+					"  header = { for k, v in <for_each> : <header> => <values> }", reason),
+			})
+		}
+		return &transform.TransformResult{
+			Blocks:         []*hclwrite.Block{block},
+			RemoveOriginal: false,
+		}, nil
+	}
 
 	// Transform header blocks to map attribute
 	// v4: header { header = "Host" values = ["example.com"] }

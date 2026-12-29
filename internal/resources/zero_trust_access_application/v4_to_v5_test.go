@@ -3,7 +3,13 @@ package zero_trust_access_application
 import (
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/cloudflare/tf-migrate/internal/testhelpers"
+	"github.com/cloudflare/tf-migrate/internal/transform"
 )
 
 func TestV4ToV5Transformation(t *testing.T) {
@@ -1440,7 +1446,7 @@ moved {
 }`,
 			},
 			{
-				Name: "dynamic block preserved",
+				Name: "dynamic block converted",
 				Input: `resource "cloudflare_zero_trust_access_application" "app" {
   account_id = "abc123"
   name       = "Test App"
@@ -1458,12 +1464,9 @@ moved {
   name       = "Test App"
   type       = "warp"
 
-  dynamic "destinations" {
-    for_each = var.destinations
-    content {
-      uri = destinations.value.uri
-    }
-  }
+  destinations = length(var.destinations) > 0 ? [for k, v in var.destinations : {
+    uri = v.uri
+  }] : null
 }`,
 			},
 			{
@@ -1973,4 +1976,32 @@ func TestSaasAppStripping(t *testing.T) {
 	}
 
 	testhelpers.RunConfigTransformTests(t, tests, migrator)
+}
+
+func TestDynamicBlocksLeftInPlaceWarn(t *testing.T) {
+	const input = `resource "cloudflare_zero_trust_access_application" "app" {
+  account_id = "abc123"
+  type       = "self_hosted"
+
+  cors_headers {
+    allow_all_origins = true
+  }
+  dynamic "cors_headers" {
+    for_each = var.cors
+    content {
+      max_age = cors_headers.value
+    }
+  }
+}
+`
+	file, diags := hclwrite.ParseConfig([]byte(input), "test.tf", hcl.InitialPos)
+	require.False(t, diags.HasErrors())
+	ctx := &transform.Context{}
+	_, err := NewV4ToV5Migrator().TransformConfig(ctx, file.Body().Blocks()[0])
+	require.NoError(t, err)
+	require.Len(t, ctx.Diagnostics, 1)
+	assert.Equal(t, `dynamic "cors_headers" not migrated on cloudflare_zero_trust_access_application.app`, ctx.Diagnostics[0].Summary)
+	assert.Contains(t, ctx.Diagnostics[0].Detail, "cors_headers = <condition> ? { ... } : null")
+	assert.Contains(t, string(file.Bytes()), "  cors_headers {")
+	assert.Contains(t, string(file.Bytes()), `  dynamic "cors_headers" {`)
 }

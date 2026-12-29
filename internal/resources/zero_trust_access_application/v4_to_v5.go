@@ -150,10 +150,20 @@ resource. The plan then keeps the application in place.`, originalResourceType, 
 	// This prevents drift when migrating to v5
 	removeDefaultValueAttributes(body)
 
-	tfhcl.ConvertBlocksToAttribute(body, "cors_headers", "cors_headers", nil)
-	tfhcl.ConvertBlocksToAttributeList(body, "destinations", nil)
-	tfhcl.ConvertBlocksToAttributeList(body, "footer_links", nil)
-	tfhcl.ConvertBlocksToAttribute(body, "landing_page_design", "landing_page_design", nil)
+	for _, name := range []string{"cors_headers", "landing_page_design"} {
+		if !tfhcl.HasDynamicBlockFor(body, name) {
+			tfhcl.ConvertBlocksToAttribute(body, name, name, nil)
+		} else if reason := tfhcl.ConvertDynamicBlockToObject(body, name); reason != "" {
+			warnDynamicBlock(ctx, resourceName, name, reason, "<condition> ? { ... } : null")
+		}
+	}
+	for _, name := range []string{"destinations", "footer_links"} {
+		if !tfhcl.HasDynamicBlockFor(body, name) {
+			tfhcl.ConvertBlocksToAttributeList(body, name, nil)
+		} else if reason := tfhcl.ConvertDynamicBlocksToNullableList(body, name); reason != "" {
+			warnDynamicBlock(ctx, resourceName, name, reason, "[for k, v in <for_each> : { ... }]")
+		}
+	}
 
 	policiesAttr := body.GetAttribute("policies")
 	if policiesAttr != nil && (isObjectListLiteral(policiesAttr) || isPhasedPoliciesList(policiesAttr)) {
@@ -219,6 +229,18 @@ resource. The plan then keeps the application in place.`, originalResourceType, 
 		Blocks:         blocks,
 		RemoveOriginal: len(blocks) > 1, // Remove original if we generated extra blocks
 	}, nil
+}
+
+// warnDynamicBlock reports a dynamic block that was left in place, and shows
+// the attribute v5 expects instead.
+func warnDynamicBlock(ctx *transform.Context, resourceName, blockType, reason, example string) {
+	ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+		Severity: hcl.DiagWarning,
+		Summary:  fmt.Sprintf("dynamic %q not migrated on cloudflare_zero_trust_access_application.%s", blockType, resourceName),
+		Detail: fmt.Sprintf("The %s blocks could not be converted automatically: %s.\n\n"+
+			"They have been left in place, but v5 expects an attribute, so the configuration will not "+
+			"validate until they are rewritten by hand, for example:\n\n  %s = %s", blockType, reason, blockType, example),
+	})
 }
 
 // stripInvalidTypeGatedAttributes removes attributes that are not valid for the application type.

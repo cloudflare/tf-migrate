@@ -467,3 +467,26 @@ output "cftftest_oidc_client_id" {
 output "cftftest_cors_allowed_methods" {
   value = cloudflare_zero_trust_access_application.complex_nested.cors_headers[0].allowed_methods
 }
+
+# dynamic blocks for attributes that v5 turned into a list and an object
+resource "cloudflare_zero_trust_access_application" "dynamic_blocks" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Dynamic Blocks"
+  type       = "self_hosted"
+  domain     = "dynamic.${local.app_domain_suffix}"
+
+  dynamic "destinations" {
+    for_each = ["dynamic.${local.app_domain_suffix}", "dynamic2.${local.app_domain_suffix}"]
+    content {
+      uri = destinations.value
+    }
+  }
+
+  dynamic "cors_headers" {
+    for_each = local.app_domain_suffix != "" ? [1] : []
+    content {
+      allowed_origins = ["https://${local.app_domain_suffix}"]
+      allowed_methods = ["GET"]
+    }
+  }
+}
