@@ -1802,24 +1802,13 @@ func replaceSkippingMovedBlocks(content, old, new string) string {
 	return result.String()
 }
 
-// regexReplaceSkippingMovedBlocks replaces regex matches in content, skipping moved
-// and removed blocks. Uses brace counting to correctly handle nested braces.
+// regexReplaceSkippingMovedBlocks is regexReplaceFuncSkippingMovedBlocks with a
+// replacement template, expanded as in regexp.ReplaceAllString.
 func regexReplaceSkippingMovedBlocks(content, pattern, replacement string) string {
-	protected := findProtectedBlockRanges(content)
 	re := regexp.MustCompile(pattern)
-	if len(protected) == 0 {
-		return re.ReplaceAllString(content, replacement)
-	}
-
-	var result strings.Builder
-	lastEnd := 0
-	for _, r := range protected {
-		result.WriteString(re.ReplaceAllString(content[lastEnd:r[0]], replacement))
-		result.WriteString(content[r[0]:r[1]])
-		lastEnd = r[1]
-	}
-	result.WriteString(re.ReplaceAllString(content[lastEnd:], replacement))
-	return result.String()
+	return regexReplaceFuncSkippingMovedBlocks(content, re, func(match string) string {
+		return re.ReplaceAllString(match, replacement)
+	})
 }
 
 // expandInstanceRenamesToAliases adds, for each rename whose declaring file is
@@ -1925,23 +1914,134 @@ func applyInstanceRenames(content string, renames []transform.InstanceRename, di
 	return content
 }
 
-// regexReplaceFuncSkippingMovedBlocks replaces regex matches in content with a
-// callback, skipping moved and removed blocks.
+// regexReplaceFuncSkippingMovedBlocks replaces matches of re in content with a
+// callback, skipping moved and removed blocks. re must match from the type of
+// a resource or data source address; matches that are not at the start of such
+// an address are left alone.
 func regexReplaceFuncSkippingMovedBlocks(content string, re *regexp.Regexp, replacer func(string) string) string {
 	protected := findProtectedBlockRanges(content)
-	if len(protected) == 0 {
-		return re.ReplaceAllStringFunc(content, replacer)
-	}
 
 	var result strings.Builder
 	lastEnd := 0
-	for _, r := range protected {
-		result.WriteString(re.ReplaceAllStringFunc(content[lastEnd:r[0]], replacer))
-		result.WriteString(content[r[0]:r[1]])
-		lastEnd = r[1]
+	for _, m := range re.FindAllStringIndex(content, -1) {
+		if inRanges(protected, m[0]) || !startsResourceAddress(content, m[0]) {
+			continue
+		}
+		result.WriteString(content[lastEnd:m[0]])
+		result.WriteString(replacer(content[m[0]:m[1]]))
+		lastEnd = m[1]
 	}
-	result.WriteString(re.ReplaceAllStringFunc(content[lastEnd:], replacer))
+	result.WriteString(content[lastEnd:])
 	return result.String()
+}
+
+// importTargetWindow bounds how far back isModuleImportTarget looks.
+const importTargetWindow = 8192
+
+// isModuleImportTarget reports whether before, the text ahead of a resource
+// type and ending in ".", is an import block's target inside one or more
+// modules, e.g. `to = module.dns["eu"].module.inner.`. Indexes may nest, span
+// lines or contain a quoted "]".
+func isModuleImportTarget(before string) bool {
+	if len(before) > importTargetWindow {
+		before = before[len(before)-importTargetWindow:]
+	}
+	s := strings.TrimSuffix(before, ".")
+	if len(s) == len(before) {
+		return false
+	}
+	for {
+		if strings.HasSuffix(s, "]") {
+			open, ok := matchingBracket(s)
+			if !ok {
+				return false
+			}
+			s = s[:open]
+		}
+		n := len(s)
+		for n > 0 && (s[n-1] == '-' || isIdentifierByte(s[n-1])) {
+			n--
+		}
+		if n == len(s) {
+			return false
+		}
+		s = s[:n]
+		if !strings.HasSuffix(s, "module.") {
+			return false
+		}
+		s = strings.TrimSuffix(s, "module.")
+		if !strings.HasSuffix(s, ".") {
+			break
+		}
+		s = strings.TrimSuffix(s, ".")
+	}
+	s = strings.TrimRight(s, " \t\r\n")
+	if !strings.HasSuffix(s, "=") {
+		return false
+	}
+	s = strings.TrimRight(strings.TrimSuffix(s, "="), " \t\r\n")
+	if !strings.HasSuffix(s, "to") {
+		return false
+	}
+	s = strings.TrimSuffix(s, "to")
+	return s == "" || strings.ContainsRune(" \t\r\n{", rune(s[len(s)-1]))
+}
+
+// matchingBracket returns the index of the "[" that closes the "]" ending s,
+// ignoring brackets inside quoted strings.
+func matchingBracket(s string) (int, bool) {
+	depth, quoted := 0, false
+	for i := len(s) - 1; i >= 0; i-- {
+		c := s[i]
+		if c == '"' {
+			backslashes := 0
+			for j := i - 1; j >= 0 && s[j] == '\\'; j-- {
+				backslashes++
+			}
+			if backslashes%2 == 0 {
+				quoted = !quoted
+			}
+			continue
+		}
+		if quoted {
+			continue
+		}
+		switch c {
+		case ']':
+			depth++
+		case '[':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// startsResourceAddress reports whether a resource or data source address can
+// start at content[i]. In var.cloudflare_record.name, module.cloudflare_tunnel.id
+// and local.prod_cloudflare_record.ttl, the resource type is another object's
+// name or the end of one.
+func startsResourceAddress(content string, i int) bool {
+	j := i
+	for j > 0 && (content[j-1] == '-' || isIdentifierByte(content[j-1])) {
+		j--
+	}
+	if j < i {
+		// Identifiers may contain "-", so this is the middle of one unless the
+		// "-" is a minus sign, as in -x or 600-x.
+		return content[i-1] == '-' && (content[j] == '-' || (content[j] >= '0' && content[j] <= '9'))
+	}
+	if i == 0 || content[i-1] != '.' {
+		return true
+	}
+	return isModuleImportTarget(content[:i])
+}
+
+func isIdentifierByte(b byte) bool {
+	return b == '_' || b >= 0x80 ||
+		(b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 func findTerraformFiles(dir string) ([]string, error) {

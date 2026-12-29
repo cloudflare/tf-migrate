@@ -252,3 +252,133 @@ output "zone_id" {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// TestCrossFileRenamesOnlyRewriteResourceReferences runs the cross-file rewrite
+// over addresses that contain a v4 resource type without referring to such a
+// resource: variables, modules, locals and outputs named after it, and a data
+// source that keeps its type. Renaming those leaves references to things that
+// are not declared.
+func TestCrossFileRenamesOnlyRewriteResourceReferences(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "main.tf")
+	input := `locals {
+  from_variable     = var.cloudflare_record.name
+  from_module       = module.cloudflare_tunnel.hostname
+  from_local        = local.prod_cloudflare_record.ttl
+  from_hyphenated   = local.prod-cloudflare_record.ttl
+  from_output       = module.dns.cloudflare_record.www.id
+  from_remote_state = data.terraform_remote_state.cloudflare_record.outputs.fqdn
+  from_data_source  = data.cloudflare_record.lookup.id
+  from_zone_map     = var.cloudflare_zone.primary.zone
+
+  resource_id  = cloudflare_record.www.id
+  computed     = cloudflare_record.www.hostname
+  interpolated = "${cloudflare_record.www.id}/${cloudflare_tunnel.main.id}"
+  negated      = -cloudflare_record.www.ttl
+  subtracted   = 600-cloudflare_record.www.ttl
+  list         = [cloudflare_record.www,cloudflare_tunnel.main]
+  zone_name    = cloudflare_zone.main.zone
+  access_app   = data.cloudflare_access_application.app.id
+}
+
+import {
+  to = module.dns.cloudflare_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns["eu"].module.inner.cloudflare_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns[var.zones[0]].module.inner[each.key].cloudflare_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns["a]b"].cloudflare_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns["a\"b]"].cloudflare_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns[
+    "eu"
+  ].module.inner.cloudflare_record.www
+  id = "zone/record"
+}
+`
+	want := `locals {
+  from_variable     = var.cloudflare_record.name
+  from_module       = module.cloudflare_tunnel.hostname
+  from_local        = local.prod_cloudflare_record.ttl
+  from_hyphenated   = local.prod-cloudflare_record.ttl
+  from_output       = module.dns.cloudflare_record.www.id
+  from_remote_state = data.terraform_remote_state.cloudflare_record.outputs.fqdn
+  from_data_source  = data.cloudflare_record.lookup.id
+  from_zone_map     = var.cloudflare_zone.primary.zone
+
+  resource_id  = cloudflare_dns_record.www.id
+  computed     = cloudflare_dns_record.www.name
+  interpolated = "${cloudflare_dns_record.www.id}/${cloudflare_zero_trust_tunnel_cloudflared.main.id}"
+  negated      = -cloudflare_dns_record.www.ttl
+  subtracted   = 600-cloudflare_dns_record.www.ttl
+  list         = [cloudflare_dns_record.www,cloudflare_zero_trust_tunnel_cloudflared.main]
+  zone_name    = cloudflare_zone.main.name
+  access_app   = data.cloudflare_zero_trust_access_application.app.id
+}
+
+import {
+  to = module.dns.cloudflare_dns_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns["eu"].module.inner.cloudflare_dns_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns[var.zones[0]].module.inner[each.key].cloudflare_dns_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns["a]b"].cloudflare_dns_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns["a\"b]"].cloudflare_dns_record.www
+  id = "zone/record"
+}
+
+import {
+  to = module.dns[
+    "eu"
+  ].module.inner.cloudflare_dns_record.www
+  id = "zone/record"
+}
+`
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config{configDir: dir, sourceVersion: "v4", targetVersion: "v5"}
+	if _, err := applyGlobalPostprocessing(newTestLogger(), cfg, []string{path}); err != nil {
+		t.Fatalf("applyGlobalPostprocessing failed: %v", err)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

@@ -29,6 +29,7 @@ output "e" { value = cloudflare_authenticated_origin_pulls_certificate.other_mod
 output "f" { value = cloudflare_authenticated_origin_pulls_certificate.anywhere.id }
 output "g" { value = data.cloudflare_authenticated_origin_pulls_certificate.host.id }
 locals { deps = [cloudflare_authenticated_origin_pulls_certificate.host] }
+output "h" { value = module.cloudflare_authenticated_origin_pulls_certificate.host.id }
 
 moved {
   from = cloudflare_authenticated_origin_pulls_certificate.host
@@ -49,6 +50,8 @@ moved {
 		`value = cloudflare_authenticated_origin_pulls_certificate.other_module.id`,
 		`value = data.cloudflare_authenticated_origin_pulls_certificate.host.id`,
 		`from = cloudflare_authenticated_origin_pulls_certificate.host`,
+		// A module that happens to be named after the v4 type.
+		`value = module.cloudflare_authenticated_origin_pulls_certificate.host.id`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
