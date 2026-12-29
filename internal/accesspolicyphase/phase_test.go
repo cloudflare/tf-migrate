@@ -379,6 +379,41 @@ resource "cloudflare_access_application" "three" {
 		assert.Equal(t, []string{"ok"}, names(ps))
 		assert.Equal(t, []string{"cloudflare_access_policy.s: its application was skipped with --skip-app"}, skipped)
 	})
+	t.Run("tf and tofu pair", func(t *testing.T) {
+		write := func(dir, name, src string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644))
+		}
+		p := func(name, app, precedence string) string {
+			return policySrc("cloudflare_access_policy", name, "cloudflare_access_application."+app+".id", "", precedence)
+		}
+		dir := t.TempDir()
+		write(dir, "a.tf", apps+p("same", "one", "1")+p("differs", "two", "1"))
+		write(dir, "a.tofu", apps+p("same", "one", "1")+p("differs", "two", "2"))
+		ps, skipped, err := Scan(dir)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"same"}, names(ps))
+		assert.Equal(t, []string{"cloudflare_access_policy.differs: it isn't the same in the .tf and .tofu files"}, skipped)
+
+		// In only one file of the pair: the record would break the other CLI.
+		dir = t.TempDir()
+		write(dir, "a.tf", apps)
+		write(dir, "a.tofu", apps+p("extra", "one", "1"))
+		write(dir, "b.tofu", p("unpaired", "two", "1"))
+		ps, skipped, err = Scan(dir)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"unpaired"}, names(ps))
+		assert.Equal(t, []string{"cloudflare_access_policy.extra: it isn't the same in the .tf and .tofu files"}, skipped)
+
+		// Loaded together by OpenTofu, so still a duplicate.
+		dir = t.TempDir()
+		write(dir, "a.tf", apps+p("dup", "one", "1"))
+		write(dir, "b.tofu", p("dup", "one", "1"))
+		ps, skipped, err = Scan(dir)
+		require.NoError(t, err)
+		assert.Empty(t, ps)
+		assert.Len(t, skipped, 2)
+		assert.Contains(t, skipped[0], "same name")
+	})
 	t.Run("Find matches the type", func(t *testing.T) {
 		dir := t.TempDir()
 		writeTF(t, dir, apps+policySrc("cloudflare_access_policy", "p", "cloudflare_access_application.one.id", "", "1"))

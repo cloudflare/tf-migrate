@@ -26,3 +26,19 @@ func TestGlob(t *testing.T) {
 		t.Errorf("want %q, got %q", want, strings.Join(names, " "))
 	}
 }
+
+func TestLoadedBy(t *testing.T) {
+	got := LoadedBy([]string{"d/a.tofu", "d/a.tf", "d/b.tf", "d/c.tofu", "e/c.tf"})
+	want := map[string]CLI{
+		"d/a.tf":   Terraform,
+		"d/a.tofu": OpenTofu,
+		"d/b.tf":   Terraform | OpenTofu,
+		"d/c.tofu": OpenTofu,
+		"e/c.tf":   Terraform | OpenTofu, // another directory
+	}
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("%s: want %b, got %b", p, w, got[p])
+		}
+	}
+}

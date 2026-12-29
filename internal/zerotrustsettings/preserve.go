@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -51,13 +52,22 @@ var fields = map[string][]string{
 
 // Restore returns only changed files, after validating the entire input. Existing
 // configuration, including explicit false, null, and empty values, always wins.
+// A resource in both files of a foo.tf and foo.tofu pair is restored in both.
 func Restore(files map[string][]byte, snapshot Snapshot) (map[string][]byte, error) {
 	if len(snapshot) == 0 {
 		return nil, fmt.Errorf("Zero Trust settings snapshot is empty")
 	}
 	parsed := make(map[string]*hclwrite.File, len(files))
-	blocks := make(map[string]*hclwrite.Block)
-	owners := make(map[string]string)
+	type target struct {
+		address, filename string
+		block             *hclwrite.Block
+	}
+	blocks := make(map[string][]target)
+	filenames := make([]string, 0, len(files))
+	for filename := range files {
+		filenames = append(filenames, filename)
+	}
+	loadedBy := configfiles.LoadedBy(filenames)
 	for filename, content := range files {
 		file, diags := hclwrite.ParseConfig(content, filename, hcl.InitialPos)
 		if diags.HasErrors() {
@@ -69,10 +79,12 @@ func Restore(files map[string][]byte, snapshot Snapshot) (map[string][]byte, err
 				continue
 			}
 			address := strings.Join(block.Labels(), ".")
-			if blocks[address] != nil {
-				return nil, fmt.Errorf("duplicate resource %s", address)
+			for _, other := range blocks[address] {
+				if loadedBy[other.filename]&loadedBy[filename] != 0 {
+					return nil, fmt.Errorf("duplicate resource %s", address)
+				}
 			}
-			blocks[address], owners[address] = block, filename
+			blocks[address] = append(blocks[address], target{address, filename, block})
 		}
 	}
 	addresses := make([]string, 0, len(snapshot))
@@ -80,12 +92,16 @@ func Restore(files map[string][]byte, snapshot Snapshot) (map[string][]byte, err
 		addresses = append(addresses, address)
 	}
 	sort.Strings(addresses)
-	changed := make(map[string]bool)
+	var targets []target
 	for _, address := range addresses {
-		block := blocks[address]
-		if block == nil {
+		if len(blocks[address]) == 0 {
 			return nil, fmt.Errorf("snapshot resource %s has no matching v5 resource block; use local addresses in the migrated module directory", address)
 		}
+		targets = append(targets, blocks[address]...)
+	}
+	changed := make(map[string]bool)
+	for _, t := range targets {
+		address, block := t.address, t.block
 		resourceType := block.Labels()[0]
 		allowed, supported := fields[resourceType]
 		if !supported {
@@ -156,7 +172,7 @@ func Restore(files map[string][]byte, snapshot Snapshot) (map[string][]byte, err
 				return nil, fmt.Errorf("snapshot resource %s field %s: nested restoration is only supported for gateway settings", address, name)
 			} else if body.GetAttribute(leaf) == nil {
 				body.SetAttributeValue(leaf, value)
-				changed[owners[address]] = true
+				changed[t.filename] = true
 			}
 		}
 		if !additions.empty() {
@@ -164,7 +180,7 @@ func Restore(files map[string][]byte, snapshot Snapshot) (map[string][]byte, err
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", address, err)
 			}
-			changed[owners[address]] = changed[owners[address]] || updated
+			changed[t.filename] = changed[t.filename] || updated
 		}
 	}
 	output := make(map[string][]byte, len(changed))

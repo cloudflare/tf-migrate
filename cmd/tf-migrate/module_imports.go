@@ -108,6 +108,8 @@ func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diag
 			block *hclwrite.Block
 		}
 		var plan []planned
+		// A foo.tf and foo.tofu pair in the child has each import twice.
+		inPlan := map[string]bool{}
 		for _, c := range callers {
 			if len(callsInto[absDir(c.file.path)]) > 0 {
 				reason = fmt.Sprintf("module.%s is called from %s, which is itself a module; move them by hand to the root module", c.name, filepath.Dir(c.file.path))
@@ -123,7 +125,9 @@ func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diag
 					reason = why
 					break
 				}
-				if !hasImportTo(c.file.file, nb) {
+				key := c.file.path + "\x00" + importTo(nb)
+				if !inPlan[key] && !hasImportTo(c.file.file, nb) {
+					inPlan[key] = true
 					plan = append(plan, planned{c, nb})
 				}
 			}
@@ -341,14 +345,18 @@ func variableDefault(files []*migratedFile, name string) hclwrite.Tokens {
 }
 
 func hasImportTo(f *hclwrite.File, nb *hclwrite.Block) bool {
-	want := strings.Join(strings.Fields(string(attrTokens(nb.Body(), "to").Bytes())), "")
+	want := importTo(nb)
 	for _, b := range f.Body().Blocks() {
-		if b.Type() == "import" &&
-			strings.Join(strings.Fields(string(attrTokens(b.Body(), "to").Bytes())), "") == want {
+		if b.Type() == "import" && importTo(b) == want {
 			return true
 		}
 	}
 	return false
+}
+
+// importTo returns an import block's to address without whitespace.
+func importTo(b *hclwrite.Block) string {
+	return strings.Join(strings.Fields(string(attrTokens(b.Body(), "to").Bytes())), "")
 }
 
 func attrTokens(body *hclwrite.Body, name string) hclwrite.Tokens {

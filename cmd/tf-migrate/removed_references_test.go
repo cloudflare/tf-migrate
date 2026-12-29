@@ -208,7 +208,7 @@ func TestRemovedResourceReferencesNone(t *testing.T) {
 	out := runWithAnswers(t, cfg)
 	assert.Contains(t, out, "Phase 1 complete")
 	assert.NotContains(t, out, "Action required: remove references")
-	assert.Contains(t, out, "  1. Commit and push the modified .tf files.")
+	assert.Contains(t, out, "  1. Commit and push the modified .tf and .tofu files.")
 }
 
 // With --quiet, phase 1 still lists the references its next steps refer to.

@@ -39,3 +39,34 @@ func Glob(dir string) ([]string, error) {
 	sort.Strings(paths)
 	return paths, nil
 }
+
+// CLI is a set of the CLIs that load a configuration file.
+type CLI uint8
+
+const (
+	Terraform CLI = 1 << iota
+	OpenTofu
+)
+
+// LoadedBy returns which CLIs load each of paths. OpenTofu loads every .tofu
+// file, and every .tf file without a .tofu file of the same name next to it;
+// Terraform loads only .tf files. Two files that no CLI loads together (their
+// sets don't overlap) can declare the same block without it being a duplicate.
+func LoadedBy(paths []string) map[string]CLI {
+	out := make(map[string]CLI, len(paths))
+	for _, p := range paths {
+		if strings.HasSuffix(p, ".tofu") {
+			out[p] = OpenTofu
+		} else {
+			out[p] = Terraform | OpenTofu
+		}
+	}
+	for _, p := range paths {
+		if stem, ok := strings.CutSuffix(p, ".tofu"); ok {
+			if _, ok := out[stem+".tf"]; ok {
+				out[stem+".tf"] = Terraform
+			}
+		}
+	}
+	return out
+}
