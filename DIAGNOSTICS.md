@@ -260,6 +260,27 @@ is read-only, so tf-migrate removes it. Creating the resource enables Email
 Routing for the zone, and destroying it disables Email Routing. If Email
 Routing must stay disabled, remove the resource from the configuration.
 
+## Dynamic block not migrated on an Access application or load balancer monitor
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_zero_trust_access_application`, `cloudflare_load_balancer_monitor`
+
+**Summary:** `dynamic "<type>" not migrated on <resource>.<name>`
+
+v5 turns `destinations`, `footer_links`, `cors_headers`, `landing_page_design`,
+and the monitor's `header` into attributes, so tf-migrate rewrites `dynamic`
+blocks for them as expressions. It leaves the blocks as written when:
+
+- one has no `for_each` or no `content`
+- a `for` expression inside `content` already uses `k` or `v` as its variable and
+  refers to the dynamic block's iterator
+- there is more than one `cors_headers`, `landing_page_design`, or `header` block
+- a `dynamic "header"` has no `header` or `values`
+
+v5 rejects the block, so the configuration won't validate until you rewrite it.
+The warning shows the shape v5 expects.
+
 ## Dynamic block not migrated on cloudflare_email_routing_rule
 
 **Severity:** Warning

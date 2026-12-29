@@ -269,3 +269,33 @@ resource "cloudflare_load_balancer_monitor" "consecutive_values" {
   timeout          = 8
   expected_codes = "200"
 }
+
+# Test Case 20: dynamic header that is switched on or off
+resource "cloudflare_load_balancer_monitor" "dynamic_header_toggle" {
+  account_id     = var.cloudflare_account_id
+  type           = "https"
+  expected_codes = "200"
+
+  dynamic "header" {
+    for_each = var.cloudflare_domain != "" ? [1] : []
+    content {
+      header = "Host"
+      values = [var.cloudflare_domain]
+    }
+  }
+}
+
+# Test Case 21: dynamic header from a map
+resource "cloudflare_load_balancer_monitor" "dynamic_header_map" {
+  account_id     = var.cloudflare_account_id
+  type           = "https"
+  expected_codes = "200"
+
+  dynamic "header" {
+    for_each = { Host = [var.cloudflare_domain], "X-App" = ["example"] }
+    content {
+      header = header.key
+      values = header.value
+    }
+  }
+}

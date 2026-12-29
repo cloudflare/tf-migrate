@@ -430,6 +430,7 @@ resource "cloudflare_zero_trust_access_application" "special_chars" {
 # v4 name option 2: cloudflare_zero_trust_access_application
 # v5 name: cloudflare_zero_trust_access_application
 
+
 # Resource using v4 name option 2
 resource "cloudflare_zero_trust_access_application" "resourcename_opt2" {
   account_id                 = var.cloudflare_account_id
@@ -467,6 +468,24 @@ output "cftftest_oidc_client_id" {
 # cors_headers gets the same block-to-attribute conversion.
 output "cftftest_cors_allowed_methods" {
   value = cloudflare_zero_trust_access_application.complex_nested.cors_headers.allowed_methods
+}
+
+# dynamic blocks for attributes that v5 turned into a list and an object
+resource "cloudflare_zero_trust_access_application" "dynamic_blocks" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Dynamic Blocks"
+  type       = "self_hosted"
+  domain     = "dynamic.${local.app_domain_suffix}"
+
+
+  http_only_cookie_attribute = false
+  cors_headers = local.app_domain_suffix != "" ? {
+    allowed_origins = ["https://${local.app_domain_suffix}"]
+    allowed_methods = ["GET"]
+  } : null
+  destinations = length(["dynamic.${local.app_domain_suffix}", "dynamic2.${local.app_domain_suffix}"]) > 0 ? [for k, v in ["dynamic.${local.app_domain_suffix}", "dynamic2.${local.app_domain_suffix}"] : {
+    uri = v
+  }] : null
 }
 
 # Resource using v4 name option 1

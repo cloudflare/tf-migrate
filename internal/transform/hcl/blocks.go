@@ -1384,10 +1384,9 @@ func BuildDynamicForListTokens(dynBlock *hclwrite.Block, blockType string) (hclw
 		return nil, false, "the content block contains nested blocks"
 	}
 
-	// A custom iterator renames the loop variable; otherwise it is the label.
-	iterator := blockType
-	if it := dynBody.GetAttribute("iterator"); it != nil {
-		iterator = strings.Trim(strings.TrimSpace(string(it.Expr().BuildTokens(nil).Bytes())), `"`)
+	iterator := dynamicIterator(dynBlock, blockType)
+	if loopCapturesIterator(contentBlock, iterator) {
+		return nil, false, "a for expression in the content block already uses k or v"
 	}
 
 	ident := func(s string) *hclwrite.Token {
