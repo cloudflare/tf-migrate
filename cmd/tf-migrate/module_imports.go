@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 	tfhcl "github.com/cloudflare/tf-migrate/internal/transform/hcl"
 )
 
@@ -49,6 +50,10 @@ type migratedFile struct {
 // written in a caller (an id that uses a local or a data source, a caller
 // that is itself a module, a call with count, ...), its blocks stay where they
 // are and a warning says why.
+//
+// Terraform and OpenTofu load different files of a foo.tf and foo.tofu pair,
+// so a caller gets the imports of the child files loaded with it. When both
+// CLIs load the caller but would need different imports, the child isn't moved.
 func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diags hcl.Diagnostics) hcl.Diagnostics {
 	files := map[string][]*migratedFile{}
 	for _, p := range outputPaths {
@@ -64,6 +69,8 @@ func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diag
 		dir := absDir(p)
 		files[dir] = append(files[dir], &migratedFile{path: p, file: f})
 	}
+
+	loadedBy := configfiles.LoadedBy(outputPaths)
 
 	callsInto := map[string][]moduleCall{}
 	for _, dir := range sortedKeys(files) {
@@ -108,8 +115,6 @@ func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diag
 			block *hclwrite.Block
 		}
 		var plan []planned
-		// A foo.tf and foo.tofu pair in the child has each import twice.
-		inPlan := map[string]bool{}
 		for _, c := range callers {
 			if len(callsInto[absDir(c.file.path)]) > 0 {
 				reason = fmt.Sprintf("module.%s is called from %s, which is itself a module; move them by hand to the root module", c.name, filepath.Dir(c.file.path))
@@ -119,20 +124,14 @@ func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diag
 				reason = fmt.Sprintf("module.%s uses count, which import blocks don't support", c.name)
 				break
 			}
-			for _, imp := range imports {
-				nb, why := importForCall(imp, c, files[childDir])
-				if why != "" {
-					reason = why
-					break
-				}
-				key := c.file.path + "\x00" + importTo(nb)
-				if !inPlan[key] && !hasImportTo(c.file.file, nb) {
-					inPlan[key] = true
+			var blocks []*hclwrite.Block
+			if blocks, reason = importsForCall(imports, owners, c, files[childDir], loadedBy); reason != "" {
+				break
+			}
+			for _, nb := range blocks {
+				if !hasImportTo(c.file.file, nb) {
 					plan = append(plan, planned{c, nb})
 				}
-			}
-			if reason != "" {
-				break
 			}
 		}
 
@@ -204,6 +203,69 @@ func hoistModuleImports(log hclog.Logger, cfg config, outputPaths []string, diag
 		kept = append(kept, d)
 	}
 	return append(kept, out...)
+}
+
+// importsForCall builds the import blocks for one module call, or returns why
+// it can't. owners holds the file of each import.
+func importsForCall(imports []*hclwrite.Block, owners []*migratedFile, c moduleCall, childFiles []*migratedFile, loadedBy map[string]configfiles.CLI) ([]*hclwrite.Block, string) {
+	// Without a pair in the child, OpenTofu loads all its files and Terraform
+	// a subset, so there is one set of imports.
+	views := []configfiles.CLI{configfiles.Terraform | configfiles.OpenTofu}
+	for _, mf := range childFiles {
+		if configfiles.Paired(loadedBy, mf.path) {
+			views = nil
+			for _, cli := range []configfiles.CLI{configfiles.Terraform, configfiles.OpenTofu} {
+				if loadedBy[c.file.path]&cli != 0 {
+					views = append(views, cli)
+				}
+			}
+			break
+		}
+	}
+
+	const differ = "the module's .tf and .tofu files need different import blocks, and both Terraform and OpenTofu load the file that calls it"
+	var out []*hclwrite.Block
+	text := map[string]string{} // to -> block source
+	seen := map[string]int{}    // to -> number of views that have it
+	paired := map[string]bool{} // to -> its file is one of a pair
+	for _, view := range views {
+		var visible []*migratedFile
+		for _, mf := range childFiles {
+			if loadedBy[mf.path]&view != 0 {
+				visible = append(visible, mf)
+			}
+		}
+		inView := map[string]bool{}
+		for i, imp := range imports {
+			if loadedBy[owners[i].path]&view == 0 {
+				continue
+			}
+			nb, why := importForCall(imp, c, visible)
+			if why != "" {
+				return nil, why
+			}
+			to, src := importTo(nb), string(nb.BuildTokens(nil).Bytes())
+			if inView[to] {
+				continue
+			}
+			inView[to] = true
+			if seen[to] > 0 && text[to] != src {
+				return nil, differ
+			}
+			if seen[to] == 0 {
+				out = append(out, nb)
+			}
+			text[to] = src
+			seen[to]++
+			paired[to] = paired[to] || configfiles.Paired(loadedBy, owners[i].path)
+		}
+	}
+	for to, n := range seen {
+		if paired[to] && n != len(views) {
+			return nil, differ
+		}
+	}
+	return out, ""
 }
 
 // importForCall builds the import block for one module call, or returns why

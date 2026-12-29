@@ -166,3 +166,81 @@ func TestTofuPair_PreserveZeroTrustSettings(t *testing.T) {
 	_, err = run(t, map[string]string{"main.tf": org, "other.tofu": org})
 	assert.ErrorContains(t, err, "duplicate resource")
 }
+
+// Copies that differ would need different imports for each CLI. A caller that
+// both load can't have that, so the blocks stay in the module with a warning.
+func TestTofuPair_ModuleImportsDiffer(t *testing.T) {
+	const caller = "module \"m\" {\n  source  = \"./mod\"\n  zone_id = \"z-1\"\n}\n"
+	more := strings.Replace(settingsModule, `always_use_https = "on"`, "always_use_https = \"on\"\n    brotli           = \"on\"", 1)
+	const noDefault = "variable \"zone_id\" {}\n\n"
+	resourceOnly := strings.TrimPrefix(settingsModule, noDefault)
+	require.NotEqual(t, settingsModule, resourceOnly)
+	const callerNoArg = "module \"m\" {\n  source = \"./mod\"\n}\n"
+	def := func(id string) string { return "variable \"zone_id\" {\n  default = \"" + id + "\"\n}\n" }
+
+	for name, files := range map[string]map[string]string{
+		"an extra resource in one copy": {"main.tf": caller, "mod/zone.tf": settingsModule, "mod/zone.tofu": more},
+		"different ids": {
+			"main.tf": caller, "mod/zone.tf": settingsModule,
+			"mod/zone.tofu": strings.Replace(settingsModule, "= var.zone_id", `= "z-2"`, 1),
+		},
+		"different variable defaults": {
+			"main.tf": callerNoArg, "mod/zone.tf": resourceOnly,
+			"mod/variables.tf": def("z-1"), "mod/variables.tofu": def("z-2"),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeTree(t, files)
+			s := summaries(migrateTree(t, dir))
+			got := readFile(t, filepath.Join(dir, "main.tf"))
+			assert.Equal(t, 0, importCount(got), got)
+			assert.NotEqual(t, 0, importCount(readFile(t, filepath.Join(dir, "mod", "zone.tf"))))
+			assert.Contains(t, s, "Action required: move")
+		})
+	}
+
+	t.Run("a caller pair gets each copy's own imports", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{
+			"main.tf": caller, "main.tofu": caller, "mod/zone.tf": settingsModule, "mod/zone.tofu": more,
+		})
+		migrateTree(t, dir)
+		assert.Equal(t, 1, importCount(readFile(t, filepath.Join(dir, "main.tf"))))
+		assert.Equal(t, 2, importCount(readFile(t, filepath.Join(dir, "main.tofu"))))
+	})
+
+	t.Run("OpenTofu only, without pairs", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{
+			"main.tf": callerNoArg, "mod/zone.tofu": resourceOnly, "mod/variables.tofu": def("z-1"),
+		})
+		migrateTree(t, dir)
+		got := readFile(t, filepath.Join(dir, "main.tf"))
+		assert.Equal(t, 1, importCount(got), got)
+		assert.Contains(t, got, `id = "z-1/always_use_https"`)
+	})
+}
+
+// argo.tf is loaded by both CLIs, but only one of them has the resource it
+// would be merged into.
+func TestTofuPair_TieredCachingDiffers(t *testing.T) {
+	const argo = "resource \"cloudflare_argo\" \"a\" {\n  zone_id        = var.zone_id\n  tiered_caching = \"on\"\n}\n"
+	const tiered = "resource \"cloudflare_tiered_cache\" \"t\" {\n  zone_id    = var.zone_id\n  cache_type = \"generic\"\n}\n"
+	for name, other := range map[string]string{
+		"missing": "locals {}\n",
+		"renamed": strings.Replace(tiered, `"t"`, `"u"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeTree(t, map[string]string{"argo.tf": argo, "cache.tf": tiered, "cache.tofu": other})
+			s := summaries(migrateTree(t, dir))
+			got := readFile(t, filepath.Join(dir, "argo.tf"))
+			assert.Contains(t, got, `resource "cloudflare_argo_tiered_caching" "a"`)
+			assert.Contains(t, got, "to   = cloudflare_argo_tiered_caching.a")
+			assert.Equal(t, 1, importCount(readFile(t, filepath.Join(dir, "cache.tf"))))
+			assert.Contains(t, s, "Check for a second tiered caching resource for cloudflare_argo.a")
+		})
+	}
+	t.Run("OpenTofu only, without pairs", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{"argo.tf": argo, "cache.tofu": tiered})
+		migrateTree(t, dir)
+		assert.Contains(t, readFile(t, filepath.Join(dir, "argo.tf")), "to   = cloudflare_argo_tiered_caching.t")
+	})
+}

@@ -40,5 +40,8 @@ func TestLoadedBy(t *testing.T) {
 		if got[p] != w {
 			t.Errorf("%s: want %b, got %b", p, w, got[p])
 		}
+		if paired := strings.HasPrefix(p, "d/a."); Paired(got, p) != paired {
+			t.Errorf("%s: want paired %v", p, paired)
+		}
 	}
 }

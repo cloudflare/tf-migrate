@@ -66,7 +66,7 @@ tf-migrate preserve-zero-trust-settings --snapshot zero-trust-settings.json
 ```
 
 Use `--config-dir` for another module directory. The restoration command reads
-that directory's `.tf` files, validates all snapshot entries before writing, and
+that directory's `.tf` and `.tofu` files, validates all snapshot entries before writing, and
 changes only files requiring additions. It can be rerun: existing explicit HCL
 wins, including `false`, `null`, empty lists, and expressions in individual fields.
 

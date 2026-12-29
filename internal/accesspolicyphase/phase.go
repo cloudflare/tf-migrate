@@ -277,10 +277,7 @@ func Scan(dir string) ([]Policy, []string, error) {
 			}
 			p, ok, reason := Inspect(b)
 			if ok || reason != "" {
-				stem := strings.TrimSuffix(path, filepath.Ext(path))
-				_, tf := loadedBy[stem+".tf"]
-				_, tofu := loadedBy[stem+".tofu"]
-				cands = append(cands, &candidate{p: p, reason: reason, loadedBy: loadedBy[path], paired: tf && tofu})
+				cands = append(cands, &candidate{p: p, reason: reason, loadedBy: loadedBy[path], paired: configfiles.Paired(loadedBy, path)})
 			}
 		}
 	}

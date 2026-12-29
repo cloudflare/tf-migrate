@@ -54,7 +54,9 @@ type tieredCachingFile struct {
 // other is left as is, with a warning.
 //
 // Resources in a foo.tf and foo.tofu pair are never loaded together, so each
-// copy is matched only with resources that some CLI loads next to it.
+// copy is matched only with resources that some CLI loads next to it. When
+// both CLIs load the cloudflare_argo but only one of the pair has the resource
+// it would be merged into, it is left as is, with a warning.
 //
 // It runs before import blocks are moved out of child modules, so every block
 // it edits is still next to its resource. records come from the migrators'
@@ -145,6 +147,7 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 		for _, a := range argos {
 			var owner *entry
 			var ownerFiles []string // more than one when the kept resource is in a pair
+			var covered configfiles.CLI
 			for i := range owners {
 				o := owners[i]
 				if o.rec.ZoneID != a.rec.ZoneID || o.rec.Iteration != a.rec.Iteration || !together(a.path, o.path) {
@@ -155,6 +158,7 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 				}
 				if o.rec.Name == owner.rec.Name {
 					ownerFiles = append(ownerFiles, o.path)
+					covered |= loadedBy[o.path]
 				}
 			}
 			argoAddr := argoTieredCachingType + "." + a.rec.Name
@@ -177,6 +181,18 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 			}
 
 			ownerAddr := argoTieredCachingType + "." + owner.rec.Name
+			if configfiles.Paired(loadedBy, owner.path) && loadedBy[a.path]&^covered != 0 {
+				out = append(out, &hcl.Diagnostic{
+					Severity: hcl.DiagWarning,
+					Summary:  fmt.Sprintf("Check for a second tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName),
+					Detail: fmt.Sprintf("%s and %s both manage tiered caching for zone_id = %s. They were not merged, "+
+						"because %s is only in %s and not in the .tf or .tofu file of the same name, so one of "+
+						"Terraform and OpenTofu would be left without the resource. Make the two files match, "+
+						"then keep only one cloudflare_argo_tiered_caching for the zone.",
+						argoAddr, ownerAddr, a.rec.ZoneID, ownerAddr, displayPath(cfg, owner.path)),
+				})
+				continue
+			}
 			ownerKey := dir + "\x00" + owner.rec.Name
 			first := ""
 			for _, c := range claimed[ownerKey] {

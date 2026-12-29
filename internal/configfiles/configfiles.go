@@ -70,3 +70,12 @@ func LoadedBy(paths []string) map[string]CLI {
 	}
 	return out
 }
+
+// Paired reports whether path, a key of loadedBy, is one of a foo.tf and
+// foo.tofu pair.
+func Paired(loadedBy map[string]CLI, path string) bool {
+	stem := strings.TrimSuffix(path, filepath.Ext(path))
+	_, tf := loadedBy[stem+".tf"]
+	_, tofu := loadedBy[stem+".tofu"]
+	return tf && tofu
+}
