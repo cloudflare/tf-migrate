@@ -101,6 +101,14 @@ resource "cloudflare_zero_trust_access_policy" "bugs2006_everyone" {
 
 
 
+# Filtered for expressions keep their variables and if clause as written
+locals {
+  temporary_emails = {
+    "temp@example.com" = "2099-01-01T00:00:00Z"
+  }
+}
+
+
 # Basic test cases
 resource "cloudflare_zero_trust_access_policy" "example" {
   account_id       = var.cloudflare_account_id
@@ -716,4 +724,19 @@ resource "cloudflare_zero_trust_access_policy" "zone_and_account" {
 moved {
   from = cloudflare_access_policy.zone_and_account
   to   = cloudflare_zero_trust_access_policy.zone_and_account
+}
+
+resource "cloudflare_zero_trust_access_policy" "filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix}-filtered-for-policy"
+  decision   = "allow"
+
+
+  include = [for v in [for email, expires in local.temporary_emails : email if timecmp(expires, plantimestamp()) > 0] : { email = { email = v } }]
+  exclude = [for v in [for ip in ["10.0.0.1", "10.0.0.2"] : ip if ip != "10.0.0.1"] : { ip = { ip = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.filtered_for
+  to   = cloudflare_zero_trust_access_policy.filtered_for
 }

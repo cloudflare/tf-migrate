@@ -234,6 +234,24 @@ resource "cloudflare_zero_trust_access_application" "example" {
 The plan then updates the application in place. If the state has no
 `account_id`, no change is needed.
 
+## Action required: include, exclude or require not migrated on cloudflare_zero_trust_access_policy
+
+**Severity:** Warning
+
+**Resources:** `cloudflare_access_policy`, `cloudflare_zero_trust_access_policy`
+
+tf-migrate couldn't write one of the expressions in the named `include`, `exclude`
+or `require` attribute in v5 syntax, for example a splat such as
+`email = var.users[*].email`. Writing `null` in its place would change who the
+rule matches, so tf-migrate leaves the attribute as written and adds a
+`# MIGRATION WARNING` comment to the resource. The v4 value usually fails
+`terraform validate`. Rewrite the attribute by hand, with each selector as its
+own object in the list:
+
+```hcl
+include = [for email in var.users[*].email : { email = { email = email } }]
+```
+
 ## Action required: could not resolve type on cloudflare_authenticated_origin_pulls_certificate
 
 **Severity:** Warning

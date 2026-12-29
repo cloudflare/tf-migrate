@@ -983,7 +983,8 @@ func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) {
 		originalTokens := expr.BuildTokens(nil)
 		src := hclwrite.Format(originalTokens.Bytes())
 
-		// Normalize IP addresses in the source before parsing
+		// Normalize IP addresses in the source before parsing. For
+		// expressions with an if clause are left as written.
 		src = []byte(m.normalizeIPsInSource(string(src)))
 
 		// Parse as syntax expression to manipulate
@@ -992,6 +993,10 @@ func (m *V4ToV5Migrator) transformConditionAttributes(body *hclwrite.Body) {
 			// Can't parse - leave as is
 			continue
 		}
+
+		// Write the parts of for expressions back from source rather than
+		// re-printing them
+		tfhcl.KeepForExprSource(syntaxExpr, src)
 
 		// Check if this contains a for expression that needs special handling
 		// e.g., [{email = [for i in range(2) : "user${i}@example.com"]}]
@@ -1043,7 +1048,9 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 
 	// Check if the value is a for expression (directly, not wrapped in tuple)
 	forExpr, ok := item.ValueExpr.(*hclsyntax.ForExpr)
-	if !ok {
+	if !ok || forExpr.KeyExpr != nil {
+		// An object for expression ({for k, v in x : k => v}) doesn't
+		// produce a selector list, so leave it as written
 		return ""
 	}
 
@@ -1053,10 +1060,11 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 		return ""
 	}
 
-	// Extract components from the for expression
+	// Extract components from the for expression, keeping both iterator
+	// variables
 	varName := forExpr.ValVar
-	if varName == "" {
-		varName = forExpr.KeyVar
+	if forExpr.KeyVar != "" {
+		varName = forExpr.KeyVar + ", " + varName
 	}
 
 	// Get the collection expression as string from the source
@@ -1067,13 +1075,19 @@ func (m *V4ToV5Migrator) tryTransformForExpressionInCondition(expr hclsyntax.Exp
 	valueBytes := forExpr.ValExpr.Range().SliceBytes([]byte(src))
 	valueStr := string(valueBytes)
 
+	// Keep the if clause as written, so filtered-out values stay out
+	condStr := ""
+	if forExpr.CondExpr != nil {
+		condStr = " if " + string(forExpr.CondExpr.Range().SliceBytes([]byte(src)))
+	}
+
 	// Build the transformed for expression
-	// [for VAR in COLLECTION : { selector = { field = VALUE } }]
+	// [for VAR in COLLECTION : { selector = { field = VALUE } } if COND]
 	return fmt.Sprintf(`[for %s in %s : {
 %s = {
 %s = %s
 }
-}]`, varName, collectionStr, selectorName, innerFieldName, valueStr)
+}%s]`, varName, collectionStr, selectorName, innerFieldName, valueStr, condStr)
 }
 
 // getSelectorInnerFieldName returns the inner field name for a selector type
@@ -2171,20 +2185,12 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression) hclwrite.Tok
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCParen, Bytes: []byte(")")})
 
 	case *hclsyntax.ForExpr:
-		// Handle for expressions: [for v in expr : body]
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenOBrack, Bytes: []byte("[")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("for")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(e.ValVar)})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("in")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, m.buildExprTokens(e.CollExpr)...)
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenColon, Bytes: []byte(":")})
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, m.buildExprTokens(e.ValExpr)...)
-		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte("]")})
+		// Handle for expressions: [for k, v in expr : body if cond]
+		tokens = append(tokens, tfhcl.ForExprTokens(e, m.buildExprTokens)...)
+
+	case *tfhcl.SourceExpr:
+		// Part of a for expression, written back as it is in the source
+		tokens = append(tokens, e.Tokens()...)
 
 	default:
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComment, Bytes: []byte("/* UNKNOWN TYPE */")})
@@ -2210,14 +2216,10 @@ func (m *V4ToV5Migrator) normalizeIPExpression(expr hclsyntax.Expression) hclsyn
 	return expr
 }
 
-// normalizeIPsInSource normalizes IP addresses in HCL source code
+// normalizeIPsInSource normalizes IP addresses in HCL source code.
+// Addresses inside a for expression with an if clause are left as written,
+// so a filter such as `if ip != "10.0.0.1"` keeps comparing against the
+// values its collection yields.
 func (m *V4ToV5Migrator) normalizeIPsInSource(src string) string {
-	ipPattern := regexp.MustCompile(`"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d+)?)"`)
-	return ipPattern.ReplaceAllStringFunc(src, func(match string) string {
-		ipWithCIDR := match[1 : len(match)-1]
-		if strings.Contains(ipWithCIDR, "/") {
-			return match
-		}
-		return `"` + ipWithCIDR + `/32"`
-	})
+	return string(tfhcl.NormalizeIPsOutsideFilteredForExprs([]byte(src)))
 }

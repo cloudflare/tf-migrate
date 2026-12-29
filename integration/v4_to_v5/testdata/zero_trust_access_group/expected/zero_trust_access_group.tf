@@ -57,6 +57,14 @@ resource "cloudflare_zero_trust_access_group" "cftftest_upgrade_state_mixed" {
   ]
 }
 
+# Filtered for expressions keep their variables and if clause as written
+locals {
+  temporary_emails = {
+    "temp@example.com" = "2099-01-01T00:00:00Z"
+  }
+}
+
+
 # Pattern 1: Simple email selector
 resource "cloudflare_zero_trust_access_group" "simple_email" {
   account_id = var.cloudflare_account_id
@@ -700,4 +708,26 @@ resource "cloudflare_zero_trust_access_group" "okta_list_name" {
 moved {
   from = cloudflare_access_group.okta_list_name
   to   = cloudflare_zero_trust_access_group.okta_list_name
+}
+
+resource "cloudflare_zero_trust_access_group" "filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Filtered For Group"
+
+
+  include = [for email, expires in local.temporary_emails : {
+    email = {
+      email = email
+    }
+  } if timecmp(expires, plantimestamp()) > 0]
+  exclude = [for ip in ["10.0.0.1", "10.0.0.2"] : {
+    ip = {
+      ip = ip
+    }
+  } if ip != "10.0.0.1"]
+}
+
+moved {
+  from = cloudflare_access_group.filtered_for
+  to   = cloudflare_zero_trust_access_group.filtered_for
 }

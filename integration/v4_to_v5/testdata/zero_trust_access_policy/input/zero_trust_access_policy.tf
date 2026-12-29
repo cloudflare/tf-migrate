@@ -603,3 +603,27 @@ resource "cloudflare_access_policy" "zone_and_account" {
     everyone = true
   }
 }
+
+# Filtered for expressions keep their variables and if clause as written
+locals {
+  temporary_emails = {
+    "temp@example.com" = "2099-01-01T00:00:00Z"
+  }
+}
+
+resource "cloudflare_access_policy" "filtered_for" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix}-filtered-for-policy"
+  decision   = "allow"
+
+  include {
+    email = [
+      for email, expires in local.temporary_emails : email
+      if timecmp(expires, plantimestamp()) > 0
+    ]
+  }
+
+  exclude {
+    ip = [for ip in ["10.0.0.1", "10.0.0.2"] : ip if ip != "10.0.0.1"]
+  }
+}
