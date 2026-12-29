@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -1375,7 +1376,7 @@ func applyGlobalPostprocessing(log hclog.Logger, cfg config, outputPaths []strin
 		}
 
 		// Apply computed attribute mappings FIRST (for when both resource type AND attribute name change)
-		// Example: cloudflare_tunnel.<name>.cname → cloudflare_zero_trust_tunnel_cloudflared.<name>.name
+		// Example: cloudflare_tunnel.<name>.secret → cloudflare_zero_trust_tunnel_cloudflared.<name>.tunnel_secret
 		// This must happen BEFORE resource type renames so the pattern matches the old resource type
 		for _, mapping := range computedAttrMappings {
 			// Build regex pattern to match old resource type + old attribute.
@@ -1383,7 +1384,7 @@ func applyGlobalPostprocessing(log hclog.Logger, cfg config, outputPaths []strin
 			// "data.cloudflare_zone") are treated as literals, not wildcards.
 			// The trailing \b ensures ".zone" does not match the prefix of
 			// ".zone_id" (which would produce the nonsense attribute "name_id").
-			// Pattern example: cloudflare_tunnel\.([a-zA-Z0-9_-]+)\.cname\b
+			// Pattern example: cloudflare_tunnel\.([a-zA-Z0-9_-]+)\.secret\b
 			pattern := regexp.QuoteMeta(mapping.OldResourceType) + `\.([a-zA-Z0-9_-]+)\.` + regexp.QuoteMeta(mapping.OldAttribute) + `\b`
 			replacement := mapping.NewResourceType + ".$1." + mapping.NewAttribute
 			newContent := regexReplaceSkippingMovedBlocks(contentStr, pattern, replacement)
@@ -1607,6 +1608,9 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 	body, ok := parseSyntaxBody(log, []byte(content), outputPath)
 	if !ok {
 		for _, rename := range renames {
+			if rename.Suffix != "" {
+				continue // needs the parsed expression
+			}
 			pattern := regexp.QuoteMeta(rename.ResourceType) + `\.([a-zA-Z0-9_-]+)\.` + regexp.QuoteMeta(rename.OldAttribute) + `\b`
 			replacement := rename.ResourceType + ".$1." + rename.NewAttribute
 			if newContent := regexReplaceSkippingMovedBlocks(content, pattern, replacement); newContent != content {
@@ -1647,12 +1651,24 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 			if rename.OldAttribute == rename.NewAttribute && end == f.NameRange.End.Byte {
 				break // nothing to change
 			}
+			if rename.Suffix != "" {
+				if f.Splat {
+					break
+				}
+				start := f.Range.Start.Byte
+				if after := templateInterpolationEnd(content, start, end); after >= 0 {
+					edits = append(edits, edit{after, after, rename.Suffix})
+				} else {
+					edits = append(edits, edit{start, start, `"${`}, edit{end, end, "}" + rename.Suffix + `"`})
+				}
+			}
 			edits = append(edits, edit{f.NameRange.Start.Byte, end, rename.NewAttribute})
 			used[i] = true
 			break
 		}
 	}
-	// found is sorted by position; apply from the end so offsets stay valid.
+	// Apply from the end so offsets stay valid.
+	sort.SliceStable(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
 	for i := len(edits) - 1; i >= 0; i-- {
 		e := edits[i]
 		content = content[:e.start] + e.text + content[e.end:]
@@ -1663,6 +1679,20 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 		}
 	}
 	return content, applied
+}
+
+// templateInterpolationEnd returns the offset just past the closing brace when
+// content[start:end] is all there is inside a ${...} in a template, or -1.
+func templateInterpolationEnd(content string, start, end int) int {
+	if !strings.HasSuffix(strings.TrimRight(content[:start], " \t"), "${") {
+		return -1
+	}
+	rest := content[end:]
+	trimmed := strings.TrimLeft(rest, " \t")
+	if !strings.HasPrefix(trimmed, "}") {
+		return -1
+	}
+	return end + len(rest) - len(trimmed) + 1
 }
 
 // firstIndexPattern matches a [0] or .0 index right after an attribute name.

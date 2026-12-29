@@ -106,6 +106,11 @@ type AttributeRename struct {
 	// attribute name, so saas_app[0].auth_type becomes saas_app.auth_type.
 	// OldAttribute and NewAttribute may be the same.
 	DropIndex bool
+
+	// Suffix marks a v4 attribute whose value was NewAttribute followed by a
+	// fixed string, so x.old becomes "${x.new}<Suffix>". A splat yields a list,
+	// which this can't express, so it is left alone.
+	Suffix string
 }
 
 // AttributeRenamer is an optional interface that migrators can implement
@@ -120,10 +125,10 @@ type AttributeRenamer interface {
 // when a resource type is renamed. This handles cross-file references where both
 // the resource type AND the computed attribute name change.
 //
-// Example: cloudflare_tunnel.example.cname → cloudflare_zero_trust_tunnel_cloudflared.example.name
+// Example: cloudflare_tunnel.example.secret → cloudflare_zero_trust_tunnel_cloudflared.example.tunnel_secret
 type ComputedAttributeMapping struct {
 	OldResourceType string // The old resource type name (e.g., "cloudflare_tunnel")
-	OldAttribute    string // The old computed attribute name (e.g., "cname")
+	OldAttribute    string // The old computed attribute name (e.g., "secret")
 	NewResourceType string // The new resource type name (e.g., "cloudflare_zero_trust_tunnel_cloudflared")
 	NewAttribute    string // The new computed attribute name (e.g., "name")
 }

@@ -42,6 +42,17 @@ func (m *V4ToV5Migrator) GetResourceRename() ([]string, string) {
 	return []string{"cloudflare_tunnel", "cloudflare_zero_trust_tunnel_cloudflared"}, "cloudflare_zero_trust_tunnel_cloudflared"
 }
 
+// GetAttributeRenames implements the AttributeRenamer interface. v5 has no cname
+// attribute; its v4 value was always the tunnel ID plus a fixed suffix.
+func (m *V4ToV5Migrator) GetAttributeRenames() []transform.AttributeRename {
+	return []transform.AttributeRename{{
+		ResourceType: "cloudflare_zero_trust_tunnel_cloudflared",
+		OldAttribute: "cname",
+		NewAttribute: "id",
+		Suffix:       ".cfargotunnel.com",
+	}}
+}
+
 // GetComputedAttributeMappings implements the ComputedAttributeMapper interface
 // This enables cross-file reference updates for computed attributes that change names.
 //
@@ -96,6 +107,19 @@ func (m *V4ToV5Migrator) GetInvalidAttributeReferences() []transform.InvalidAttr
 			ResourceType: "cloudflare_zero_trust_tunnel_cloudflared",
 			Attribute:    "tunnel_token",
 			Suggestion:   guidance,
+		},
+		{
+			// GetAttributeRenames rewrites every form except a splat.
+			ResourceType: "cloudflare_zero_trust_tunnel_cloudflared",
+			Attribute:    "cname",
+			Suggestion: `v5 has no 'cname' attribute. It was the tunnel ID plus a fixed suffix, so build it
+  from the ID. Don't use 'name', which is the tunnel's display name:
+
+    "${cloudflare_zero_trust_tunnel_cloudflared.<name>.id}.cfargotunnel.com"
+
+  For every instance of a tunnel that uses count or for_each:
+
+    [for t in cloudflare_zero_trust_tunnel_cloudflared.<name> : "${t.id}.cfargotunnel.com"]`,
 		},
 	}
 }

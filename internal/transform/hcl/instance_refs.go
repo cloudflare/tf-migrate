@@ -14,7 +14,8 @@ type InstanceAttributeRef struct {
 	Type      string    // resource type as passed in, e.g. "data.cloudflare_dcv_delegation"
 	Attribute string    // attribute name, e.g. "id"
 	NameRange hcl.Range // the attribute name only, without the leading "."
-	Range     hcl.Range // the whole reference, for messages
+	Range     hcl.Range // the whole reference
+	Splat     bool      // reached through a splat, so the value is a list
 }
 
 // FindInstanceAttributeReferences returns every reference in body to an
@@ -137,6 +138,9 @@ func (f *instanceRefFinder) expr(e hclsyntax.Expression, eachType string) {
 					}
 				}
 			}
+		case *hclsyntax.ParenthesesExpr:
+			// The expression inside is visited on its own, with a range that
+			// leaves the parentheses out.
 		case hclsyntax.Expression:
 			f.direct(n)
 		}
@@ -229,7 +233,9 @@ func (f *instanceRefFinder) splat(t string, s *hclsyntax.SplatExpr) {
 	if !ok {
 		return
 	}
-	f.add(t, PathStep{Name: step.Name, Range: step.SrcRange}, s.Range())
+	if f.add(t, PathStep{Name: step.Name, Range: step.SrcRange}, s.Range()) {
+		f.refs[len(f.refs)-1].Splat = true
+	}
 }
 
 // loopVar handles <prefix>.attr, where prefix (a for variable, or each.value)
@@ -238,7 +244,7 @@ func (f *instanceRefFinder) splat(t string, s *hclsyntax.SplatExpr) {
 func (f *instanceRefFinder) loopVar(e hclsyntax.Expression, t string, prefix []string) {
 	_ = hclsyntax.VisitAll(e, func(node hclsyntax.Node) hcl.Diagnostics {
 		ex, ok := node.(hclsyntax.Expression)
-		if !ok {
+		if _, parens := node.(*hclsyntax.ParenthesesExpr); !ok || parens {
 			return nil
 		}
 		path, ok := TraversalPath(ex, f.src)
@@ -257,7 +263,8 @@ func (f *instanceRefFinder) loopVar(e hclsyntax.Expression, t string, prefix []s
 	})
 }
 
-func (f *instanceRefFinder) add(t string, step PathStep, whole hcl.Range) {
+// add records a reference, and reports false if it was already recorded.
+func (f *instanceRefFinder) add(t string, step PathStep, whole hcl.Range) bool {
 	name := step.Range
 	// TraverseAttr ranges include the leading ".".
 	if name.Start.Byte < len(f.src) && f.src[name.Start.Byte] == '.' {
@@ -266,9 +273,10 @@ func (f *instanceRefFinder) add(t string, step PathStep, whole hcl.Range) {
 	}
 	key := [2]int{name.Start.Byte, name.End.Byte}
 	if f.seen[key] {
-		return
+		return false
 	}
 	f.seen[key] = true
 	whole.End = step.Range.End
 	f.refs = append(f.refs, InstanceAttributeRef{Type: t, Attribute: step.Name, NameRange: name, Range: whole})
+	return true
 }
