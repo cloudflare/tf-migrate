@@ -11,7 +11,7 @@ This guide explains how `cloudflare_tunnel` / `cloudflare_zero_trust_tunnel_clou
 | `secret` | Field name | `tunnel_secret` | Renamed (config + cross-file references) |
 | `config_src` | Optional, ForceNew | Optional + Computed, defaults to `"local"` | **Left untouched** — see below |
 | `cname` | Computed output | Not an attribute | References rewritten to `"${<tunnel>.id}.cfargotunnel.com"` |
-| `tunnel_token` | Computed output | Not an attribute | Removed — emits a `DiagWarning` on reference |
+| `tunnel_token` | Computed output | Not an attribute | References rewritten to a data source, which tf-migrate adds |
 
 Both v4 names are registered, so a config using either one migrates correctly. Only
 `cloudflare_tunnel` gets a type rename and a `moved {}` block; the preferred name is
@@ -219,9 +219,40 @@ with a warning. Rewrite it as a `for` expression.
 
 ---
 
-## Manual action: `tunnel_token`
+## `tunnel_token`
 
-`tunnel_token` is not a valid attribute on `cloudflare_zero_trust_tunnel_cloudflared` in v5.
-Any reference to it produces a `DiagWarning` during migration and must be resolved by hand.
+v5 has no `tunnel_token` attribute. The `cloudflare_zero_trust_tunnel_cloudflared_token` data
+source returns the token instead, so tf-migrate adds one next to the tunnel and rewrites the
+references. Don't use `tunnel_secret` in its place: it's a different value, and `cloudflared`
+doesn't accept it as a token.
 
-Valid computed attributes are `tunnel_secret`, `cname`, and `id`.
+**Before:**
+```hcl
+output "tunnel_token" {
+  value     = cloudflare_tunnel.example.tunnel_token
+  sensitive = true
+}
+```
+
+**After:**
+```hcl
+data "cloudflare_zero_trust_tunnel_cloudflared_token" "example" {
+  account_id = cloudflare_zero_trust_tunnel_cloudflared.example.account_id
+  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.example.id
+}
+
+output "tunnel_token" {
+  value     = data.cloudflare_zero_trust_tunnel_cloudflared_token.example.token
+  sensitive = true
+}
+```
+
+Terraform reads the data source on every plan, so the API token that runs the plan needs a
+permission that allows it, such as `Cloudflare Tunnel Write`. v4 ignored a failed read and left
+`tunnel_token` empty, but v5 fails the plan. tf-migrate warns when it adds one.
+
+These references are left alone with a warning, and need the same change by hand:
+
+- a splat (`<tunnel>[*].tunnel_token`), a `for` variable, or `each.value.tunnel_token`
+- a tunnel that isn't declared in the same directory
+- a tunnel whose name is already used by a token data source that reads something else

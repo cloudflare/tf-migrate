@@ -364,6 +364,31 @@ plan time unless exactly one application matches. Application names don't have
 to be unique, so if several applications share the name or domain, look the
 application up with `app_id` instead.
 
+## Added data source: cloudflare_zero_trust_tunnel_cloudflared_token
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_tunnel`, `cloudflare_zero_trust_tunnel_cloudflared`
+
+v5 moved the tunnel token from the resource's `tunnel_token` attribute to a data
+source. tf-migrate added the data source next to the tunnel and updated the
+references. Terraform reads it on every plan, so the API token that runs the plan
+needs a permission that allows it, such as `Cloudflare Tunnel Write`. v4 ignored a
+failed read and left `tunnel_token` empty, so a read-only token could still plan.
+With v5 that plan fails.
+
+## Unknown attribute reference: cloudflare_zero_trust_tunnel_cloudflared tunnel_token
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_tunnel`, `cloudflare_zero_trust_tunnel_cloudflared`
+
+tf-migrate couldn't tell which tunnel the reference reads (a splat, a loop
+variable, or a tunnel declared elsewhere), or a token data source with the
+tunnel's name already reads something else. Add the data source by hand and use
+its `token` attribute. Don't use `tunnel_secret`, which is a different value. See
+the [tunnel migration guide](internal/resources/zero_trust_tunnel_cloudflared/README.md#tunnel_token).
+
 ## Migrated a shared file outside the config directory
 
 **Severity:** Warning

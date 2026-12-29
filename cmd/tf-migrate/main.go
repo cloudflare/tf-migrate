@@ -1247,6 +1247,8 @@ func applyGlobalPostprocessing(log hclog.Logger, cfg config, outputPaths []strin
 	var computedAttrMappings []transform.ComputedAttributeMapping
 	// Slice to store invalid attribute references to warn about
 	var invalidAttrRefs []transform.InvalidAttributeReference
+	// Slice to store attributes that v5 moved to a data source
+	var attrDataSources []transform.AttributeDataSource
 	// Slice to store per-resource renames (one v4 type splitting into several v5 types)
 	var instanceRenames []transform.InstanceRename
 
@@ -1307,6 +1309,18 @@ func applyGlobalPostprocessing(log hclog.Logger, cfg config, outputPaths []strin
 				instanceRenames = append(instanceRenames, r)
 				log.Debug("Collected instance rename",
 					"old", r.OldType+"."+r.Name, "new", r.NewType+"."+r.Name, "dir", r.Dir)
+			}
+		}
+
+		// Check if this migrator implements AttributeDataSourceMapper interface
+		if mapper, ok := migrator.(transform.AttributeDataSourceMapper); ok {
+			for _, s := range mapper.GetAttributeDataSources() {
+				// A migrator registered under two v4 names is returned twice.
+				if !slices.ContainsFunc(attrDataSources, func(o transform.AttributeDataSource) bool {
+					return o.ResourceType == s.ResourceType && o.Attribute == s.Attribute
+				}) {
+					attrDataSources = append(attrDataSources, s)
+				}
 			}
 		}
 
@@ -1439,6 +1453,15 @@ func applyGlobalPostprocessing(log hclog.Logger, cfg config, outputPaths []strin
 			if err := os.WriteFile(outputPath, []byte(contentStr), 0644); err != nil {
 				return diags, fmt.Errorf("failed to write updated file %s: %w", outputPath, err)
 			}
+		}
+	}
+
+	// Resource types have their v5 names by now, so this matches both v4 names.
+	if len(attrDataSources) > 0 {
+		sourceDiags, err := replaceAttributesWithDataSources(log, outputPaths, attrDataSources, cfg.fileAliases)
+		diags = append(diags, sourceDiags...)
+		if err != nil {
+			return diags, err
 		}
 	}
 
