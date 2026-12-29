@@ -234,6 +234,17 @@ resource "cloudflare_zero_trust_access_application" "example" {
 The plan then updates the application in place. If the state has no
 `account_id`, no change is needed.
 
+## scim_config dropped from cloudflare_zero_trust_access_identity_provider
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_access_identity_provider`, `cloudflare_zero_trust_access_identity_provider`
+
+v5 rejects `scim_config` on an identity provider whose `type` is `onetimepin`, so
+tf-migrate removes the block. It warns when the block set anything other than
+`false`, or was a `dynamic` block. Confirm that nothing depends on SCIM for that
+identity provider.
+
 ## Action required: could not resolve type on cloudflare_authenticated_origin_pulls_certificate
 
 **Severity:** Warning

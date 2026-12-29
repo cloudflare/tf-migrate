@@ -11,6 +11,7 @@ This guide explains how `cloudflare_access_identity_provider` resources migrate 
 | `scim_config` | Block (MaxItems:1) | Attribute object | Syntax change |
 | `config.api_token` | Supported | Removed | Deprecated field |
 | `config.idp_public_cert` | String | `idp_public_certs` array | Type change + rename |
+| `scim_config` when `type` is `onetimepin` | Accepted | Rejected | Removed, with a warning if it set anything other than `false` |
 | `scim_config.secret` | Configurable | Computed-only | Now read-only |
 | `scim_config.group_member_deprovision` | Supported | Removed | Deprecated field |
 
