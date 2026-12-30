@@ -189,6 +189,32 @@ type InvalidAttributeReference struct {
 	ReviewOnly bool
 }
 
+// AttributeDataSource describes a v4 attribute that v5 moved to a data source.
+// References to a named instance are rewritten to the data source, which is
+// added next to the resource. Other references fall through to the
+// InvalidAttributeReference for the same attribute, so declare one too.
+type AttributeDataSource struct {
+	ResourceType string // v5 resource type
+	Attribute    string // attribute to replace, e.g. "tunnel_token"
+
+	DataSource          string // e.g. "cloudflare_zero_trust_tunnel_cloudflared_token"
+	DataSourceAttribute string // attribute that holds the value, e.g. "token"
+
+	// Arguments are the data source's arguments, in order, each with the
+	// attribute of the resource that supplies its value. The last one
+	// identifies the resource.
+	Arguments [][2]string
+
+	// Note tells the user what the data source needs, such as a permission.
+	Note string
+}
+
+// AttributeDataSourceMapper is an optional interface that migrators can
+// implement to replace references to an attribute with a data source.
+type AttributeDataSourceMapper interface {
+	GetAttributeDataSources() []AttributeDataSource
+}
+
 // InvalidAttributeReferenceDetector is an optional interface that migrators can
 // implement to declare attributes that are invalid in the v5 schema but may
 // appear in cross-file references. The postprocessor scans all output files for

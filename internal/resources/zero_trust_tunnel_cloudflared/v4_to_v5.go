@@ -85,22 +85,39 @@ func (m *V4ToV5Migrator) GetComputedAttributeMappings() []transform.ComputedAttr
 	}
 }
 
+// GetAttributeDataSources implements the AttributeDataSourceMapper interface. v5
+// moved the tunnel token from the resource to a data source.
+func (m *V4ToV5Migrator) GetAttributeDataSources() []transform.AttributeDataSource {
+	return []transform.AttributeDataSource{{
+		ResourceType:        "cloudflare_zero_trust_tunnel_cloudflared",
+		Attribute:           "tunnel_token",
+		DataSource:          "cloudflare_zero_trust_tunnel_cloudflared_token",
+		DataSourceAttribute: "token",
+		Arguments:           [][2]string{{"account_id", "account_id"}, {"tunnel_id", "id"}},
+		Note: `Terraform reads the token on every plan, so the API token that runs the plan needs
+  a permission that allows it, such as "Cloudflare Tunnel Write". Without it the plan
+  fails, where v4 left tunnel_token empty.`,
+	}}
+}
+
 // GetInvalidAttributeReferences implements the InvalidAttributeReferenceDetector
 // interface. It declares attributes that are not valid on
 // cloudflare_zero_trust_tunnel_cloudflared in v5 but may appear in cross-file
 // references left over from user configs written against either the v4 or v5
 // provider. The postprocessor will emit a DiagWarning for each match found.
 func (m *V4ToV5Migrator) GetInvalidAttributeReferences() []transform.InvalidAttributeReference {
-	guidance := `'tunnel_token' is not a valid computed output attribute of cloudflare_zero_trust_tunnel_cloudflared.
+	guidance := `v5 has no 'tunnel_token' attribute on cloudflare_zero_trust_tunnel_cloudflared.
+  Read the token from a data source instead:
 
-  Valid computed attributes are:
-    - tunnel_secret  (was 'secret' in v4 — tf-migrate has already renamed it;
-                      update this reference to use tunnel_secret)
-    - cname
-    - id
+    data "cloudflare_zero_trust_tunnel_cloudflared_token" "<name>" {
+      account_id = cloudflare_zero_trust_tunnel_cloudflared.<name>.account_id
+      tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.<name>.id
+    }
 
-  If you meant to reference the tunnel's secret, use:
-    cloudflare_zero_trust_tunnel_cloudflared.<name>.tunnel_secret`
+  Then use data.cloudflare_zero_trust_tunnel_cloudflared_token.<name>.token.
+
+  Don't use tunnel_secret. It's a different value, and cloudflared doesn't accept
+  it as a token.`
 
 	return []transform.InvalidAttributeReference{
 		{

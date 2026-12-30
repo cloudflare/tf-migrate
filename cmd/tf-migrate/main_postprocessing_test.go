@@ -107,7 +107,7 @@ func TestScanForInvalidAttributeReferences(t *testing.T) {
 		{
 			ResourceType: "cloudflare_zero_trust_tunnel_cloudflared",
 			Attribute:    "tunnel_token",
-			Suggestion:   "tunnel_token is not a valid attribute; use tunnel_secret instead",
+			Suggestion:   "tunnel_token is not a valid attribute; read it from the token data source",
 		},
 	}
 
@@ -134,8 +134,8 @@ func TestScanForInvalidAttributeReferences(t *testing.T) {
 		if !contains(diags[0].Summary, "tunnel_token") {
 			t.Errorf("expected summary to mention tunnel_token, got: %s", diags[0].Summary)
 		}
-		if !contains(diags[0].Detail, "tunnel_secret") {
-			t.Errorf("expected detail to mention tunnel_secret, got: %s", diags[0].Detail)
+		if !contains(diags[0].Detail, "token data source") {
+			t.Errorf("expected detail to mention token data source, got: %s", diags[0].Detail)
 		}
 	})
 
