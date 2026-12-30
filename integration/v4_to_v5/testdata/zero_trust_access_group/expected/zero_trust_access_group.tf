@@ -730,3 +730,22 @@ moved {
   from = cloudflare_access_group.cftftest_filtered_for
   to   = cloudflare_zero_trust_access_group.cftftest_filtered_for
 }
+
+# Pattern 29: A filtered for expression inside a string keeps its if clause
+resource "cloudflare_zero_trust_access_group" "cftftest_filtered_for_in_string" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Filtered For In String Group"
+
+  include = [
+    {
+      email = {
+        email = "${join(".", [for i, p in ["user5", ""] : p if p != ""])}@example.com"
+      }
+    },
+  ]
+}
+
+moved {
+  from = cloudflare_access_group.cftftest_filtered_for_in_string
+  to   = cloudflare_zero_trust_access_group.cftftest_filtered_for_in_string
+}

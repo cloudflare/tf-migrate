@@ -357,6 +357,16 @@ resource "cloudflare_access_group" "cftftest_filtered_for" {
   }
 }
 
+# Pattern 29: A filtered for expression inside a string keeps its if clause
+resource "cloudflare_access_group" "cftftest_filtered_for_in_string" {
+  account_id = var.cloudflare_account_id
+  name       = "${local.name_prefix} Filtered For In String Group"
+
+  include {
+    email = ["${join(".", [for i, p in ["user5", ""] : p if p != ""])}@example.com"]
+  }
+}
+
 # Pattern 23: Already-renamed v4 resource (exercises UpgradeState path, not MoveState)
 # When the v4 config already uses cloudflare_zero_trust_access_group (the newer v4 name),
 # tf-migrate does NOT generate a moved {} block. During v5 apply, Terraform triggers

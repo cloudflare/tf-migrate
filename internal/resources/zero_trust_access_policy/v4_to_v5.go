@@ -1310,7 +1310,7 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression, src []byte) 
 		// Splats, template wraps and other nodes without a case: copy the
 		// source. Only synthesized nodes have no source, and they're all
 		// handled above, so the marker means a new synthesized type.
-		if raw := sourceTokens(expr, src); raw != nil {
+		if raw := tfhcl.SourceTokens(expr, src); raw != nil {
 			return raw
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenComment, Bytes: []byte(unknownExprMarker)})
@@ -1324,30 +1324,10 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression, src []byte) 
 // the migrator built it. The parts of a parsed for expression never need
 // rewriting, and re-printing them can change what a rule matches.
 func (m *V4ToV5Migrator) sourceOrBuiltTokens(expr hclsyntax.Expression, src []byte) hclwrite.Tokens {
-	if tokens := sourceTokens(expr, src); tokens != nil {
+	if tokens := tfhcl.SourceTokens(expr, src); tokens != nil {
 		return tokens
 	}
 	return m.buildExprTokens(expr, src)
-}
-
-// sourceTokens returns the tokens for expr as written in src, or nil when expr
-// has no source (it was built by the migrator, not parsed).
-func sourceTokens(expr hclsyntax.Expression, src []byte) hclwrite.Tokens {
-	r := expr.Range()
-	if r.Empty() || r.End.Byte > len(src) {
-		return nil
-	}
-	// The parentheses let expr span lines, as it can inside [for ...].
-	f, diags := hclwrite.ParseConfig([]byte(fmt.Sprintf("x = (%s)", r.SliceBytes(src))), "", hcl.InitialPos)
-	if diags.HasErrors() {
-		return nil
-	}
-	tokens := f.Body().GetAttribute("x").Expr().BuildTokens(nil)
-	tokens = tokens[1 : len(tokens)-1]
-	if len(tokens) > 0 {
-		tokens[0].SpacesBefore = 0
-	}
-	return tokens
 }
 
 // binaryOperators maps HCL binary operations back to their source syntax

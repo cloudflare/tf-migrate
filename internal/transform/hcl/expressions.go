@@ -1,6 +1,7 @@
 package hcl
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -190,4 +191,24 @@ func ReplaceOutsideForFilters(src string, replace func(string) string) string {
 	}
 	out.WriteString(replace(src[pos:]))
 	return out.String()
+}
+
+// SourceTokens returns the tokens for expr as written in src, or nil when expr
+// has no source (a migrator built it, so it was never parsed).
+func SourceTokens(expr hclsyntax.Expression, src []byte) hclwrite.Tokens {
+	r := expr.Range()
+	if r.Empty() || r.End.Byte > len(src) {
+		return nil
+	}
+	// The parentheses let expr span lines, as it can inside [for ...].
+	f, diags := hclwrite.ParseConfig([]byte(fmt.Sprintf("x = (%s)", r.SliceBytes(src))), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil
+	}
+	tokens := f.Body().GetAttribute("x").Expr().BuildTokens(nil)
+	tokens = tokens[1 : len(tokens)-1]
+	if len(tokens) > 0 {
+		tokens[0].SpacesBefore = 0
+	}
+	return tokens
 }
