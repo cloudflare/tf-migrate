@@ -351,6 +351,10 @@ resource "cloudflare_access_group" "cftftest_filtered_for" {
   require {
     email = [for e in ["user4@example.com", ""] : e if e != ""]
   }
+
+  exclude {
+    ip = [for i in ["10.0.0.1", "10.0.0.2"] : i if i != "10.0.0.1"]
+  }
 }
 
 # Pattern 23: Already-renamed v4 resource (exercises UpgradeState path, not MoveState)

@@ -1424,6 +1424,164 @@ moved {
   to   = cloudflare_zero_trust_access_policy.test
 }`,
 		},
+		{
+			Name: "if clause keeps expanded function arguments",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if !contains(concat(var.blocked_lists...), u.email)]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if !contains(concat(var.blocked_lists...), u.email)] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "if clause keeps a numeric index on a function result",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for e in var.emails : e if split("@", e)[1] == "example.com"]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for e in var.emails : e if split("@", e)[1] == "example.com"] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "if clause keeps string escapes",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for e in var.emails : e if can(regex("@example\\.com$", e))]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for e in var.emails : e if can(regex("@example\\.com$", e))] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "if clause keeps a bare IP",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    ip = [for i in var.office_ips : i if i != "10.0.0.1"]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for i in var.office_ips : i if i != "10.0.0.1"] : { ip = { ip = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "literal IPs stay comparable to the if clause",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    ip = [for i in ["10.0.0.1", "10.0.0.2"] : i if i != "10.0.0.1"]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for i in ["10.0.0.1", "10.0.0.2"] : i if i != "10.0.0.1"] : { ip = { ip = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
+		{
+			Name: "if clause can span lines",
+			Input: `
+resource "cloudflare_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include {
+    email = [for u in var.users : u.email if u.active &&
+    !contains(concat(var.blocked_lists...), u.email)]
+  }
+}`,
+			Expected: `
+resource "cloudflare_zero_trust_access_policy" "test" {
+  account_id = "account-123"
+  name       = "Test Policy"
+  decision   = "allow"
+
+  include = [for v in [for u in var.users : u.email if u.active &&
+    !contains(concat(var.blocked_lists...), u.email)] : { email = { email = v } }]
+}
+
+moved {
+  from = cloudflare_access_policy.test
+  to   = cloudflare_zero_trust_access_policy.test
+}`,
+		},
 	}
 
 	testhelpers.RunConfigTransformTests(t, tests, migrator)

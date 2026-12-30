@@ -1486,11 +1486,13 @@ func (m *V4ToV5Migrator) normalizeIPExpression(expr hclsyntax.Expression) hclsyn
 // normalizeIPsInSource normalizes IP addresses in HCL source code
 func (m *V4ToV5Migrator) normalizeIPsInSource(src string) string {
 	ipPattern := regexp.MustCompile(`"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d+)?)"`)
-	return ipPattern.ReplaceAllStringFunc(src, func(match string) string {
-		ipWithCIDR := match[1 : len(match)-1]
-		if strings.Contains(ipWithCIDR, "/") {
-			return match
-		}
-		return `"` + ipWithCIDR + `/32"`
+	return tfhcl.ReplaceOutsideForFilters(src, func(part string) string {
+		return ipPattern.ReplaceAllStringFunc(part, func(match string) string {
+			ipWithCIDR := match[1 : len(match)-1]
+			if strings.Contains(ipWithCIDR, "/") {
+				return match
+			}
+			return `"` + ipWithCIDR + `/32"`
+		})
 	})
 }

@@ -708,11 +708,17 @@ resource "cloudflare_zero_trust_access_group" "cftftest_filtered_for" {
   name       = "${local.name_prefix} Filtered For Group"
 
 
+
   include = [for email, expires in { "user3@example.com" = "2099-01-01T00:00:00Z" } : {
     email = {
       email = email
     }
   } if timecmp(expires, plantimestamp()) > 0]
+  exclude = [for i in ["10.0.0.1", "10.0.0.2"] : {
+    ip = {
+      ip = i
+    }
+  } if i != "10.0.0.1"]
   require = [for e in ["user4@example.com", ""] : {
     email = {
       email = e

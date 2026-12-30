@@ -1,6 +1,7 @@
 package hcl
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -156,4 +157,37 @@ func RemoveFunctionWrapper(body *hclwrite.Body, attrName string, funcName string
 	if inFunction && len(result) > 0 {
 		body.SetAttributeRaw(attrName, result)
 	}
+}
+
+// ReplaceOutsideForFilters applies replace to src, an HCL expression, except in
+// the collection and if clause of filtered for expressions. Rewriting a literal
+// in only one of them, or in either when the other is a variable, would change
+// which elements the filter keeps.
+func ReplaceOutsideForFilters(src string, replace func(string) string) string {
+	expr, diags := hclsyntax.ParseExpression([]byte(src), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return replace(src)
+	}
+
+	var keep []hcl.Range
+	_ = hclsyntax.VisitAll(expr, func(n hclsyntax.Node) hcl.Diagnostics {
+		if f, ok := n.(*hclsyntax.ForExpr); ok && f.CondExpr != nil {
+			keep = append(keep, f.CollExpr.Range(), f.CondExpr.Range())
+		}
+		return nil
+	})
+	sort.Slice(keep, func(i, j int) bool { return keep[i].Start.Byte < keep[j].Start.Byte })
+
+	var out strings.Builder
+	pos := 0
+	for _, r := range keep {
+		if r.Start.Byte < pos {
+			continue // nested in a range already kept
+		}
+		out.WriteString(replace(src[pos:r.Start.Byte]))
+		out.WriteString(src[r.Start.Byte:r.End.Byte])
+		pos = r.End.Byte
+	}
+	out.WriteString(replace(src[pos:]))
+	return out.String()
 }

@@ -1276,7 +1276,13 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression, src []byte) 
 		}
 		if e.CondExpr != nil {
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" if ")})
-			tokens = append(tokens, m.buildExprTokens(e.CondExpr, src)...)
+			// The filter never needs rewriting, and re-printing it can change
+			// what it matches, so copy it as written.
+			cond := sourceTokens(e.CondExpr, src)
+			if cond == nil {
+				cond = m.buildExprTokens(e.CondExpr, src)
+			}
+			tokens = append(tokens, cond...)
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte(closing)})
 
@@ -1327,11 +1333,13 @@ func sourceTokens(expr hclsyntax.Expression, src []byte) hclwrite.Tokens {
 	if r.Empty() || r.End.Byte > len(src) {
 		return nil
 	}
-	f, diags := hclwrite.ParseConfig(append([]byte("x = "), r.SliceBytes(src)...), "", hcl.InitialPos)
+	// The parentheses let expr span lines, as it can inside [for ...].
+	f, diags := hclwrite.ParseConfig([]byte(fmt.Sprintf("x = (%s)", r.SliceBytes(src))), "", hcl.InitialPos)
 	if diags.HasErrors() {
 		return nil
 	}
 	tokens := f.Body().GetAttribute("x").Expr().BuildTokens(nil)
+	tokens = tokens[1 : len(tokens)-1]
 	if len(tokens) > 0 {
 		tokens[0].SpacesBefore = 0
 	}
@@ -1394,18 +1402,18 @@ func (m *V4ToV5Migrator) normalizeIPsInSource(src string) string {
 	ipPattern := regexp.MustCompile(`"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(/\d+)?)"`)
 
 	// Replace function that adds /32 to the IP if it doesn't have CIDR
-	result := ipPattern.ReplaceAllStringFunc(src, func(match string) string {
-		// match is like "192.168.1.1" or "192.168.1.1/24"
-		// Extract the IP with CIDR if present (remove quotes)
-		ipWithCIDR := match[1 : len(match)-1]
-		// Check if it already has CIDR notation
-		if strings.Contains(ipWithCIDR, "/") {
-			// Already has CIDR, return as-is
-			return match
-		}
-		// Add /32 suffix
-		return `"` + ipWithCIDR + `/32"`
+	return tfhcl.ReplaceOutsideForFilters(src, func(part string) string {
+		return ipPattern.ReplaceAllStringFunc(part, func(match string) string {
+			// match is like "192.168.1.1" or "192.168.1.1/24"
+			// Extract the IP with CIDR if present (remove quotes)
+			ipWithCIDR := match[1 : len(match)-1]
+			// Check if it already has CIDR notation
+			if strings.Contains(ipWithCIDR, "/") {
+				// Already has CIDR, return as-is
+				return match
+			}
+			// Add /32 suffix
+			return `"` + ipWithCIDR + `/32"`
+		})
 	})
-
-	return result
 }
