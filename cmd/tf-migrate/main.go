@@ -1627,7 +1627,7 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 	}
 	found := tfhcl.FindInstanceAttributeReferences(body, []byte(content), types, iterable(outputPath))
 	protected := findProtectedBlockRanges(content)
-	lengthArgs := findLengthArgs(body)
+	listUses := findListUses(body)
 
 	type edit struct {
 		start, end int
@@ -1650,13 +1650,22 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 				}
 			}
 			if rename.DropIndex && end == f.NameRange.End.Byte {
-				// length() of a v4 block list was 0 or 1. On the v5 object it
-				// errors when the attribute is null and counts attributes
-				// otherwise. A splat turns null into [] and an object into a
-				// one-item list. Only the name is edited, because references
-				// inside an index before it get their own edits.
-				if lengthArgs[[2]int{f.Range.Start.Byte, f.Range.End.Byte}] {
-					edits = append(edits, edit{f.NameRange.Start.Byte, end, rename.NewAttribute + "[*]"})
+				// A v4 block list held zero or one blocks. On the v5 object or
+				// null, length(), one(), and iteration error or see the
+				// object's attributes instead. one() returned what the
+				// attribute now holds, so unwrap it. For the rest, a splat
+				// turns null into [] and an object into a one-item list. The
+				// edits leave any index alone, because references inside it
+				// get their own.
+				if use, ok := listUses[[2]int{f.Range.Start.Byte, f.Range.End.Byte}]; ok {
+					if use.one {
+						edits = append(edits,
+							edit{use.whole.Start.Byte, use.arg.Start.Byte, ""},
+							edit{f.NameRange.Start.Byte, end, rename.NewAttribute},
+							edit{use.arg.End.Byte, use.whole.End.Byte, ""})
+					} else {
+						edits = append(edits, edit{f.NameRange.Start.Byte, end, rename.NewAttribute + "[*]"})
+					}
 					used[i] = true
 					break
 				}
@@ -1708,20 +1717,48 @@ func templateInterpolationEnd(content string, start, end int) int {
 	return end + len(rest) - len(trimmed) + 1
 }
 
-// findLengthArgs returns the byte range of the argument of each one-argument
-// length() call in body. Splats are left out: they are already lists.
-func findLengthArgs(body *hclsyntax.Body) map[[2]int]bool {
-	args := make(map[[2]int]bool)
-	hclsyntax.VisitAll(body, func(n hclsyntax.Node) hcl.Diagnostics {
-		if c, ok := n.(*hclsyntax.FunctionCallExpr); ok && c.Name == "length" && len(c.Args) == 1 && !c.ExpandFinal {
-			if _, splat := c.Args[0].(*hclsyntax.SplatExpr); !splat {
-				r := c.Args[0].Range()
-				args[[2]int{r.Start.Byte, r.End.Byte}] = true
+// listUse is a place where an expression is used as a whole list. For a one()
+// call, whole is the call and arg its argument.
+type listUse struct {
+	one        bool
+	whole, arg hcl.Range
+}
+
+// findListUses maps the byte range of each expression in body that is used as
+// a whole list to how it is used: the argument of length() or one(), the
+// collection of a for expression, or the for_each of a dynamic block. Splats
+// are left out: they are already lists.
+func findListUses(body *hclsyntax.Body) map[[2]int]listUse {
+	uses := make(map[[2]int]listUse)
+	add := func(e hclsyntax.Expression, use listUse) {
+		for {
+			p, ok := e.(*hclsyntax.ParenthesesExpr)
+			if !ok {
+				break
+			}
+			e = p.Expression
+		}
+		if _, splat := e.(*hclsyntax.SplatExpr); !splat {
+			r := e.Range()
+			uses[[2]int{r.Start.Byte, r.End.Byte}] = use
+		}
+	}
+	_ = hclsyntax.VisitAll(body, func(n hclsyntax.Node) hcl.Diagnostics {
+		switch n := n.(type) {
+		case *hclsyntax.FunctionCallExpr:
+			if (n.Name == "length" || n.Name == "one") && len(n.Args) == 1 && !n.ExpandFinal {
+				add(n.Args[0], listUse{n.Name == "one", n.Range(), n.Args[0].Range()})
+			}
+		case *hclsyntax.ForExpr:
+			add(n.CollExpr, listUse{})
+		case *hclsyntax.Block:
+			if fe, ok := n.Body.Attributes["for_each"]; ok && n.Type == "dynamic" {
+				add(fe.Expr, listUse{})
 			}
 		}
 		return nil
 	})
-	return args
+	return uses
 }
 
 // firstIndexPattern matches a [0] or .0 index right after an attribute name.
