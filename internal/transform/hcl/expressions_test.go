@@ -1,6 +1,7 @@
 package hcl
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
@@ -189,4 +190,21 @@ resource "test" "example" {
 
 	assert.Contains(t, output, `scopes = ["openid", "email", "profile"]`)
 	assert.NotContains(t, output, "toset")
+}
+
+func TestReplaceOutsideForFilters(t *testing.T) {
+	mark := func(s string) string { return strings.ReplaceAll(s, `"a"`, `"b"`) }
+	tests := map[string]struct{ in, want string }{
+		"no for":                {`["a"]`, `["b"]`},
+		"unfiltered for":        {`[for x in ["a"] : x]`, `[for x in ["b"] : x]`},
+		"filtered for":          {`[for x in ["a"] : [x, "a"] if x != "a"]`, `[for x in ["a"] : [x, "b"] if x != "a"]`},
+		"for nested in filter":  {`[for x in v : x if contains([for y in v : y if y != "a"], "a")]`, `[for x in v : x if contains([for y in v : y if y != "a"], "a")]`},
+		"text around the for":   {`[{ p = "a", q = [for x in v : x if x != "a"], r = "a" }]`, `[{ p = "b", q = [for x in v : x if x != "a"], r = "b" }]`},
+		"unparsable expression": {`["a"`, `["b"`},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, ReplaceOutsideForFilters(tt.in, mark))
+		})
+	}
 }
