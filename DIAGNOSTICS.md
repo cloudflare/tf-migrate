@@ -381,7 +381,7 @@ application up with `app_id` instead.
 
 **Severity:** Warning
 
-A `.tf` file in the configuration is a symlink to a file outside the config
+A `.tf` or `.tofu` file in the configuration is a symlink to a file outside the config
 directory, and the migration ran in place. tf-migrate migrates each real file
 once, through whichever path reaches it, so the shared file itself now holds
 the v5 configuration. Every other configuration that links to it sees the

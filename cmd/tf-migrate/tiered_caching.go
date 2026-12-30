@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 	"github.com/cloudflare/tf-migrate/internal/handlers"
 	"github.com/cloudflare/tf-migrate/internal/resources/argo"
 	"github.com/cloudflare/tf-migrate/internal/transform"
@@ -51,6 +52,11 @@ type tieredCachingFile struct {
 // Terraform rejects two moved blocks with the same to, so only the first
 // tiered_caching-only cloudflare_argo per kept resource is moved to it. Any
 // other is left as is, with a warning.
+//
+// Resources in a foo.tf and foo.tofu pair are never loaded together, so each
+// copy is matched only with resources that some CLI loads next to it. When
+// both CLIs load the cloudflare_argo but only one of the pair has the resource
+// it would be merged into, it is left as is, with a warning.
 //
 // It runs before import blocks are moved out of child modules, so every block
 // it edits is still next to its resource. records come from the migrators'
@@ -119,9 +125,12 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 		}
 	}
 
-	// claimed maps a kept resource (file + name) to the cloudflare_argo whose
-	// moved block now points at it.
-	claimed := map[string]string{}
+	loadedBy := configfiles.LoadedBy(outputPaths)
+	together := func(a, b string) bool { return loadedBy[a]&loadedBy[b] != 0 }
+
+	// claimed maps a kept resource (directory + name) to the cloudflare_argos
+	// whose moved blocks now point at it.
+	claimed := map[string][]entry{}
 	dropped := map[string]bool{} // file + "\x00" + argo name of resolved import warnings
 	var out hcl.Diagnostics
 	for _, dir := range sortedKeys(byDir) {
@@ -137,11 +146,23 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 
 		for _, a := range argos {
 			var owner *entry
+			var ownerFiles []string // more than one when the kept resource is in a pair
+			var covered configfiles.CLI
+			var keptValue string // the copy that conflicts with the argo value, if any does
 			for i := range owners {
 				o := owners[i]
-				if o.rec.ZoneID == a.rec.ZoneID && o.rec.Iteration == a.rec.Iteration {
+				if o.rec.ZoneID != a.rec.ZoneID || o.rec.Iteration != a.rec.Iteration || !together(a.path, o.path) {
+					continue
+				}
+				if owner == nil {
 					owner = &o
-					break
+				}
+				if o.rec.Name == owner.rec.Name {
+					ownerFiles = append(ownerFiles, o.path)
+					covered |= loadedBy[o.path]
+					if keptValue == "" || keptValue == a.rec.Value {
+						keptValue = o.rec.Value
+					}
 				}
 			}
 			argoAddr := argoTieredCachingType + "." + a.rec.Name
@@ -164,8 +185,27 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 			}
 
 			ownerAddr := argoTieredCachingType + "." + owner.rec.Name
-			ownerKey := owner.path + "\x00" + owner.rec.Name
-			if first, ok := claimed[ownerKey]; ok && a.rec.Moved {
+			if configfiles.Paired(loadedBy, owner.path) && loadedBy[a.path]&^covered != 0 {
+				out = append(out, &hcl.Diagnostic{
+					Severity: hcl.DiagWarning,
+					Summary:  fmt.Sprintf("Check for a second tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName),
+					Detail: fmt.Sprintf("%s and %s both manage tiered caching for zone_id = %s. They were not merged, "+
+						"because %s is only in %s and not in the .tf or .tofu file of the same name, so one of "+
+						"Terraform and OpenTofu would be left without the resource. Make the two files match, "+
+						"then keep only one cloudflare_argo_tiered_caching for the zone.",
+						argoAddr, ownerAddr, a.rec.ZoneID, ownerAddr, displayPath(cfg, owner.path)),
+				})
+				continue
+			}
+			ownerKey := dir + "\x00" + owner.rec.Name
+			first := ""
+			for _, c := range claimed[ownerKey] {
+				if together(a.path, c.path) {
+					first = c.rec.ArgoName
+					break
+				}
+			}
+			if first != "" && a.rec.Moved {
 				out = append(out, &hcl.Diagnostic{
 					Severity: hcl.DiagWarning,
 					Summary:  fmt.Sprintf("Action required: second tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName),
@@ -194,9 +234,13 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 				// The argo state now moves to the kept resource, which
 				// therefore needs no import.
 				retargetMoved(af.migratedFile, "cloudflare_argo."+a.rec.ArgoName, owner.rec.Name)
-				removeImportTo(of.migratedFile, ownerAddr)
-				of.dirty = true
-				claimed[ownerKey] = a.rec.ArgoName
+				for _, p := range ownerFiles {
+					if of := load(p); of != nil {
+						removeImportTo(of.migratedFile, ownerAddr)
+						of.dirty = true
+					}
+				}
+				claimed[ownerKey] = append(claimed[ownerKey], a)
 				how = fmt.Sprintf("The moved block from cloudflare_argo.%s now points at %s, and the import "+
 					"block for %s was removed, because its state comes from the move.",
 					a.rec.ArgoName, ownerAddr, ownerAddr)
@@ -213,14 +257,14 @@ func dedupeTieredCaching(log hclog.Logger, cfg config, outputPaths []string, dia
 				"the setting has one owner. %s",
 				a.rec.ArgoName, owner.rec.Name, a.rec.ZoneID, ownerAddr, how)
 			summary := fmt.Sprintf("Merged duplicate tiered caching resource for cloudflare_argo.%s", a.rec.ArgoName)
-			if a.rec.Value != owner.rec.Value {
+			if a.rec.Value != keptValue {
 				summary = fmt.Sprintf("Action required: conflicting tiered caching for cloudflare_argo.%s", a.rec.ArgoName)
 				detail += fmt.Sprintf("\n\nThe two disagreed: cloudflare_argo.%s had tiered_caching = %s, and "+
 					"cloudflare_tiered_cache.%s implies value = %s. %s keeps value = %s. In v4 each apply "+
 					"overwrote the other, so the zone has whichever applied last. Check that %s is the "+
 					"value you want before applying.",
-					a.rec.ArgoName, a.rec.Value, owner.rec.Name, owner.rec.Value, ownerAddr, owner.rec.Value,
-					owner.rec.Value)
+					a.rec.ArgoName, a.rec.Value, owner.rec.Name, keptValue, ownerAddr, keptValue,
+					keptValue)
 			}
 			out = append(out, &hcl.Diagnostic{Severity: hcl.DiagWarning, Summary: summary, Detail: detail})
 		}

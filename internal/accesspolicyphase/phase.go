@@ -26,11 +26,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -229,7 +231,7 @@ func StateOf(dir string) State {
 	return NoRecord
 }
 
-// Scan returns the app-scoped policies in dir's .tf files that the phased
+// Scan returns the app-scoped policies in dir's .tf and .tofu files that the phased
 // flow migrates, and a message for each one it leaves on the manual path.
 //
 // It decides per application, all or nothing: the v5 step writes the
@@ -240,16 +242,24 @@ func StateOf(dir string) State {
 // a literal application_id, the dashboard) can't be seen here; the API check
 // (CheckApps) catches those before step 2. Policies whose application the
 // check skipped (--skip-app) take the manual path.
+//
+// A policy in both files of a foo.tf and foo.tofu pair is one policy when the
+// two copies agree. The record is a single file that both CLIs load, so a
+// policy that only one of the pair has, or that differs between them, takes
+// the manual path.
 func Scan(dir string) ([]Policy, []string, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, err := configfiles.Glob(dir)
 	if err != nil {
 		return nil, nil, err
 	}
 	sort.Strings(paths)
 	type candidate struct {
-		p      Policy
-		reason string // empty when supported
+		p        Policy
+		reason   string // empty when supported
+		loadedBy configfiles.CLI
+		paired   bool // its file is one of a foo.tf and foo.tofu pair
 	}
+	loadedBy := configfiles.LoadedBy(paths)
 	var cands []*candidate
 	appsWithPolicies := map[string]bool{}
 	for _, path := range paths {
@@ -267,21 +277,33 @@ func Scan(dir string) ([]Policy, []string, error) {
 			}
 			p, ok, reason := Inspect(b)
 			if ok || reason != "" {
-				cands = append(cands, &candidate{p: p, reason: reason})
+				cands = append(cands, &candidate{p: p, reason: reason, loadedBy: loadedBy[path], paired: configfiles.Paired(loadedBy, path)})
 			}
 		}
 	}
 
-	names := map[string]int{}
+	byName := map[string][]*candidate{}
 	for _, c := range cands {
-		names[c.p.Name]++
+		byName[c.p.Name] = append(byName[c.p.Name], c)
 	}
 	skipped := skippedNames(dir)
 	for _, c := range cands {
+		var duplicate, differs bool
+		covered := c.loadedBy
+		for _, o := range byName[c.p.Name] {
+			if o == c {
+				continue
+			}
+			duplicate = duplicate || o.loadedBy&c.loadedBy != 0
+			differs = differs || o.p != c.p
+			covered |= o.loadedBy
+		}
 		switch {
 		case c.reason != "":
-		case names[c.p.Name] > 1:
+		case duplicate:
 			c.reason = "another app-scoped policy has the same name"
+		case differs, c.paired && covered != configfiles.Terraform|configfiles.OpenTofu:
+			c.reason = "it isn't the same in the .tf and .tofu files"
 		case appsWithPolicies[c.p.App]:
 			c.reason = fmt.Sprintf("its application (%s) already sets policies", c.p.App)
 		case skipped[c.p.Name]:
@@ -297,26 +319,37 @@ func Scan(dir string) ([]Policy, []string, error) {
 	}
 	var policies []Policy
 	var manual []string
+	addPolicy := func(p Policy) {
+		if !slices.Contains(policies, p) {
+			policies = append(policies, p)
+		}
+	}
+	addManual := func(c *candidate) {
+		m := fmt.Sprintf("%s.%s: %s", c.p.Type, c.p.Name, c.reason)
+		if !c.paired || !slices.Contains(manual, m) {
+			manual = append(manual, m)
+		}
+	}
 	for _, c := range cands {
 		if c.reason == "" && blocked[c.p.App] != "" {
 			c.reason = fmt.Sprintf("its application (%s) also has %s, which is not supported, and the application's policies list must be complete", c.p.App, blocked[c.p.App])
 		}
 		if c.reason == "" {
-			policies = append(policies, c.p)
+			addPolicy(c.p)
 		} else {
-			manual = append(manual, fmt.Sprintf("%s.%s: %s", c.p.Type, c.p.Name, c.reason))
+			addManual(c)
 		}
 	}
 	return policies, manual, nil
 }
 
-// References returns "file:line (ref)" for each line in dir's .tf files that
+// References returns "file:line (ref)" for each line in dir's .tf and .tofu files that
 // refers to one of policies outside its own block, ignoring comments, the
 // record and moved blocks (a moved block whose target is gone plans fine).
 // Step 2 removes the policies from config, so these references would fail
 // the plan. A reference from an import block is labeled as such.
 func References(dir string, policies []Policy) []string {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, _ := configfiles.Glob(dir)
 	sort.Strings(paths)
 	var out []string
 	for _, path := range paths {

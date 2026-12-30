@@ -1,11 +1,11 @@
 # tf-migrate - Cloudflare Terraform Provider Migration Tool
 
-A CLI tool for automatically migrating Terraform configurations between different versions of the Cloudflare Terraform Provider. State migration is handled by the provider's built-in `UpgradeState`/`MoveState` mechanisms — tf-migrate only transforms config (`.tf` files).
+A CLI tool for automatically migrating Terraform configurations between different versions of the Cloudflare Terraform Provider. State migration is handled by the provider's built-in `UpgradeState`/`MoveState` mechanisms — tf-migrate only transforms config (`.tf` and `.tofu` files).
 
 ## Overview
 
 `tf-migrate` helps you upgrade your Terraform infrastructure code by automatically transforming:
-- **Configuration files** (`.tf`) — Updates resource types, attribute names, block structures, and generates import blocks for new v5 resources
+- **Configuration files** (`.tf` and `.tofu`) — Updates resource types, attribute names, block structures, and generates import blocks for new v5 resources
 - **Provider version** — Automatically updates `required_providers` to the latest v5 version and prints instructions to regenerate the lock file
 
 > **Note:** tf-migrate does not modify Terraform state. State is upgraded automatically by the v5 provider on first `terraform apply` via its built-in `UpgradeState`/`MoveState` support.
@@ -80,7 +80,7 @@ For v4 to v5 migrations, you must be running **Cloudflare Provider v4.52.5 or hi
 
 The tool checks for this in the following order:
 1. **`.terraform.lock.hcl`** — The installed provider version (most reliable). Lock files written by Terraform (`registry.terraform.io`) and OpenTofu (`registry.opentofu.org`) are both recognized.
-2. **`required_providers` block** — The version constraint in your `.tf` files (fallback)
+2. **`required_providers` block** — The version constraint in your `.tf` or `.tofu` files (fallback)
 
 If neither is found, or if the version is below 4.52.5, the migration will be blocked with instructions on how to upgrade.
 
@@ -406,7 +406,7 @@ tf-migrate migrate -v --source-version v4 --target-version v5
 
 After a successful migration, tf-migrate:
 
-1. **Transforms all `.tf` files** — resource renames, attribute changes, block restructuring, `moved {}` blocks, `import {}` blocks
+1. **Transforms all `.tf` and `.tofu` files** — resource renames, attribute changes, block restructuring, `moved {}` blocks, `import {}` blocks
 2. **Updates the provider version** in `required_providers` to the latest v5 release (fetched from GitHub, falls back to a known-good version)
 3. **Prints next-step instructions** for regenerating the lock file:
    ```
@@ -423,7 +423,7 @@ tf-migrate handles this automatically in two phases:
 
 ### Phase 1 (first run — detected automatically)
 
-tf-migrate detects `zone_settings_override` resources and modifies the `.tf` file in-place:
+tf-migrate detects `zone_settings_override` resources and modifies the `.tf` or `.tofu` file in-place:
 - **Comments out** each `cloudflare_zone_settings_override` resource block with a `# tf-migrate: ` prefix
 - **Appends** a `removed { lifecycle { destroy = false } }` block after each commented block
 
@@ -446,7 +446,7 @@ removed {
 ```
 
 **User workflow:**
-1. Commit and push the modified `.tf` files
+1. Commit and push the modified `.tf` and `.tofu` files
 2. Atlantis plans and applies using the **current (v4) provider** — `removed {}` blocks drop the state entries
 3. Re-run `tf-migrate migrate` in the same directory
 
@@ -535,7 +535,7 @@ Before step 2, remove anything else that refers to a phased policy (an `output`,
 tf-migrate automates the vast majority of migrations, but some resources cannot be fully migrated automatically. When manual intervention is required, tf-migrate:
 
 1. **Prints a warning to stdout** during the migration run describing what needs to be done and where to find the required values.
-2. **Leaves a `# MIGRATION WARNING:` comment** directly in the affected `.tf` file at the exact location that needs attention.
+2. **Leaves a `# MIGRATION WARNING:` comment** directly in the affected `.tf` or `.tofu` file at the exact location that needs attention.
 
 Example warning in a migrated file:
 
@@ -674,7 +674,9 @@ tf-migrate migrate \
   --no-backup
 ```
 
-tf-migrate transforms all `.tf` files in-place and prints a summary of:
+When `foo.tf` and `foo.tofu` sit in the same directory, Terraform loads only `foo.tf` and OpenTofu loads only `foo.tofu`. tf-migrate migrates both. Keep the two in sync: where they differ, some steps are left for you to do by hand, with a warning.
+
+tf-migrate transforms all `.tf` and `.tofu` files in-place and prints a summary of:
 - Resources renamed
 - Cross-file references updated
 - Warnings for anything requiring manual follow-up
@@ -713,8 +715,8 @@ git commit -m "migrate your-workspace from cloudflare provider v4 to v5"
 ```
 
 The commit should include:
-- All modified `.tf` files
-- Updated `main.tf` with the new provider version (updated automatically by tf-migrate)
+- All modified `.tf` and `.tofu` files
+- The file with your `required_providers` block (for example `main.tf` or `versions.tofu`), with the new provider version (updated automatically by tf-migrate)
 - Updated `.terraform.lock.hcl` with v5 hashes
 
 #### 5. Push and let Atlantis plan
@@ -740,12 +742,12 @@ This is the most common mistake when migrating an Atlantis workspace. Always reg
 
 | Step | Where | What |
 |------|-------|------|
-| 1. Run tf-migrate | Local | Transform `.tf` files, update provider version |
+| 1. Run tf-migrate | Local | Transform `.tf` and `.tofu` files, update provider version |
 | 2. Phase 1 (if `zone_settings_override`) | Local → Git → Atlantis | Commit commented blocks, Atlantis drops state entries |
 | 3. Run tf-migrate again (if phase 1 ran) | Local | Confirm apply succeeded, complete full v5 migration |
 | (if app-scoped Access policies) | Local → Git → Atlantis | Record MR, `make-access-policies-reusable --check`, remove-from-state MR, `make-access-policies-reusable`, then v5 MR. See [Phased Migration (app-scoped Access policies)](#phased-migration-app-scoped-access-policies) |
 | 4. `terraform init -upgrade -backend=false` | Local | Regenerate lock file with v5 hashes |
-| 5. Commit all changes | Local | `.tf` files + `main.tf` + `.terraform.lock.hcl` |
+| 5. Commit all changes | Local | `.tf` and `.tofu` files (including the one with `required_providers`) + `.terraform.lock.hcl` |
 | 6. Push | Git | Atlantis picks up the v5 lock file and plans |
 
 ---

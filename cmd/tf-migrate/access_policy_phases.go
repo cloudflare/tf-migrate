@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal/accesspolicyphase"
+	"github.com/cloudflare/tf-migrate/internal/configfiles"
 )
 
 // accessPolicyDir is a directory with application-scoped Access policies.
@@ -36,8 +38,10 @@ func findLocalModuleCalls(cfg config) (calls map[string]accesspolicyphase.Module
 	type call struct {
 		accesspolicyphase.ModuleCall
 		repeated bool
+		loadedBy configfiles.CLI
 	}
 	var found = map[string][]call{}
+	loadedBy := configfiles.LoadedBy(files)
 	for _, file := range files {
 		content, err := os.ReadFile(file)
 		if err != nil {
@@ -56,10 +60,19 @@ func findLocalModuleCalls(cfg config) (calls map[string]accesspolicyphase.Module
 				continue
 			}
 			dir := filepath.Clean(filepath.Join(filepath.Dir(file), src))
-			found[dir] = append(found[dir], call{
+			c := call{
 				ModuleCall: accesspolicyphase.ModuleCall{CallerDir: filepath.Clean(filepath.Dir(file)), Name: b.Labels()[0]},
 				repeated:   b.Body().GetAttribute("count") != nil || b.Body().GetAttribute("for_each") != nil,
-			})
+				loadedBy:   loadedBy[file],
+			}
+			// The same call in a foo.tf and foo.tofu pair is one call.
+			if i := slices.IndexFunc(found[dir], func(o call) bool {
+				return o.ModuleCall == c.ModuleCall && o.repeated == c.repeated && o.loadedBy&c.loadedBy == 0
+			}); i >= 0 {
+				found[dir][i].loadedBy |= c.loadedBy
+				continue
+			}
+			found[dir] = append(found[dir], c)
 		}
 	}
 	calls = map[string]accesspolicyphase.ModuleCall{}
@@ -391,7 +404,7 @@ func looksLikeRoot(dir string) bool {
 			return true
 		}
 	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, _ := configfiles.Glob(dir)
 	for _, path := range paths {
 		content, err := os.ReadFile(path)
 		if err != nil {
@@ -432,9 +445,10 @@ func printPolicyReferences(refs []string) {
 }
 
 // restoredPolicyNames returns the app-scoped policies step 4 would restore
-// in dir: present once the phase-1 comments are removed, absent now.
+// in dir: present once the phase-1 comments are removed, absent now. A foo.tf
+// and foo.tofu pair has each name twice; it is listed once.
 func restoredPolicyNames(dir string) []string {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.tf"))
+	paths, _ := configfiles.Glob(dir)
 	names := func(src string) map[string]bool {
 		out := map[string]bool{}
 		f, diags := hclwrite.ParseConfig([]byte(src), "x.tf", hcl.InitialPos)
@@ -456,7 +470,7 @@ func restoredPolicyNames(dir string) []string {
 		}
 		now := names(string(content))
 		for n := range names(restorePhaseOneFile(string(content))) {
-			if !now[n] {
+			if !now[n] && !slices.Contains(out, n) {
 				out = append(out, n)
 			}
 		}
