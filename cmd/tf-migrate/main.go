@@ -1627,6 +1627,7 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 	}
 	found := tfhcl.FindInstanceAttributeReferences(body, []byte(content), types, iterable(outputPath))
 	protected := findProtectedBlockRanges(content)
+	lengthArgs := findLengthArgs(body)
 
 	type edit struct {
 		start, end int
@@ -1646,6 +1647,18 @@ func renameAttributeReferences(log hclog.Logger, content, outputPath string, ren
 			if rename.DropIndex {
 				if m := firstIndexPattern.FindStringIndex(content[end:]); m != nil {
 					end += m[1]
+				}
+			}
+			if rename.DropIndex && end == f.NameRange.End.Byte {
+				// length() of a v4 block list was 0 or 1. On the v5 object it
+				// errors when the attribute is null and counts attributes
+				// otherwise. A splat turns null into [] and an object into a
+				// one-item list. Only the name is edited, because references
+				// inside an index before it get their own edits.
+				if lengthArgs[[2]int{f.Range.Start.Byte, f.Range.End.Byte}] {
+					edits = append(edits, edit{f.NameRange.Start.Byte, end, rename.NewAttribute + "[*]"})
+					used[i] = true
+					break
 				}
 			}
 			if rename.OldAttribute == rename.NewAttribute && end == f.NameRange.End.Byte {
@@ -1693,6 +1706,22 @@ func templateInterpolationEnd(content string, start, end int) int {
 		return -1
 	}
 	return end + len(rest) - len(trimmed) + 1
+}
+
+// findLengthArgs returns the byte range of the argument of each one-argument
+// length() call in body. Splats are left out: they are already lists.
+func findLengthArgs(body *hclsyntax.Body) map[[2]int]bool {
+	args := make(map[[2]int]bool)
+	hclsyntax.VisitAll(body, func(n hclsyntax.Node) hcl.Diagnostics {
+		if c, ok := n.(*hclsyntax.FunctionCallExpr); ok && c.Name == "length" && len(c.Args) == 1 && !c.ExpandFinal {
+			if _, splat := c.Args[0].(*hclsyntax.SplatExpr); !splat {
+				r := c.Args[0].Range()
+				args[[2]int{r.Start.Byte, r.End.Byte}] = true
+			}
+		}
+		return nil
+	})
+	return args
 }
 
 // firstIndexPattern matches a [0] or .0 index right after an attribute name.
