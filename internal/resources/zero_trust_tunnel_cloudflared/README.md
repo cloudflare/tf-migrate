@@ -10,6 +10,7 @@ This guide explains how `cloudflare_tunnel` / `cloudflare_zero_trust_tunnel_clou
 | Alt resource name | `cloudflare_zero_trust_tunnel_cloudflared` | `cloudflare_zero_trust_tunnel_cloudflared` | No change, no `moved {}` block |
 | `secret` | Field name | `tunnel_secret` | Renamed (config + cross-file references) |
 | `config_src` | Optional, ForceNew | Optional + Computed, defaults to `"local"` | **Left untouched** — see below |
+| `cname` | Computed output | Not an attribute | References rewritten to `"${<tunnel>.id}.cfargotunnel.com"` |
 | `tunnel_token` | Computed output | Not an attribute | Removed — emits a `DiagWarning` on reference |
 
 Both v4 names are registered, so a config using either one migrates correctly. Only
@@ -196,6 +197,25 @@ resource "vault_generic_secret" "tunnel" {
   })
 }
 ```
+
+### `cname`
+
+v5 has no `cname` attribute. Its v4 value was always the tunnel ID plus `.cfargotunnel.com`,
+so references are rewritten to build the hostname from the ID. Don't replace it with `name`,
+which is the tunnel's display name.
+
+**Before:**
+```hcl
+content = cloudflare_tunnel.example.cname
+```
+
+**After:**
+```hcl
+content = "${cloudflare_zero_trust_tunnel_cloudflared.example.id}.cfargotunnel.com"
+```
+
+A splat, such as `cloudflare_tunnel.example[*].cname`, produces a list, so it's left alone
+with a warning. Rewrite it as a `for` expression.
 
 ---
 

@@ -151,6 +151,21 @@ makes `endpoints` and its `ipv4`, `ipv6`, `doh`, and `dot` entries single
 objects. References like `.endpoints[0].doh[0].enabled` become
 `.endpoints.doh.enabled`.
 
+## Unknown attribute reference: cloudflare_zero_trust_tunnel_cloudflared cname
+
+**Severity:** Warning
+
+**Resource:** `cloudflare_tunnel`, `cloudflare_zero_trust_tunnel_cloudflared`
+
+v5 has no `cname` attribute. tf-migrate rewrites references to
+`"${<tunnel>.id}.cfargotunnel.com"`, which is the value v4 returned. It can't do
+that for a splat, such as `<tunnel>[*].cname`, because the result is a list.
+Rewrite the splat by hand:
+
+```hcl
+[for t in cloudflare_zero_trust_tunnel_cloudflared.<name> : "${t.id}.cfargotunnel.com"]
+```
+
 ## Review changed attribute reference: cloudflare_workers_cron_trigger
 
 **Severity:** Warning
