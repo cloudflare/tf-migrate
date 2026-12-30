@@ -1262,27 +1262,21 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression, src []byte) 
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte("in")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
-		tokens = append(tokens, m.buildExprTokens(e.CollExpr, src)...)
+		tokens = append(tokens, m.sourceOrBuiltTokens(e.CollExpr, src)...)
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenColon, Bytes: []byte(":")})
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" ")})
 		if e.KeyExpr != nil {
-			tokens = append(tokens, m.buildExprTokens(e.KeyExpr, src)...)
+			tokens = append(tokens, m.sourceOrBuiltTokens(e.KeyExpr, src)...)
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenFatArrow, Bytes: []byte(" => ")})
 		}
-		tokens = append(tokens, m.buildExprTokens(e.ValExpr, src)...)
+		tokens = append(tokens, m.sourceOrBuiltTokens(e.ValExpr, src)...)
 		if e.Group {
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenEllipsis, Bytes: []byte("...")})
 		}
 		if e.CondExpr != nil {
 			tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenIdent, Bytes: []byte(" if ")})
-			// The filter never needs rewriting, and re-printing it can change
-			// what it matches, so copy it as written.
-			cond := sourceTokens(e.CondExpr, src)
-			if cond == nil {
-				cond = m.buildExprTokens(e.CondExpr, src)
-			}
-			tokens = append(tokens, cond...)
+			tokens = append(tokens, m.sourceOrBuiltTokens(e.CondExpr, src)...)
 		}
 		tokens = append(tokens, &hclwrite.Token{Type: hclsyntax.TokenCBrack, Bytes: []byte(closing)})
 
@@ -1324,6 +1318,16 @@ func (m *V4ToV5Migrator) buildExprTokens(expr hclsyntax.Expression, src []byte) 
 	}
 
 	return tokens
+}
+
+// sourceOrBuiltTokens copies expr as written in src, and prints it only when
+// the migrator built it. The parts of a parsed for expression never need
+// rewriting, and re-printing them can change what a rule matches.
+func (m *V4ToV5Migrator) sourceOrBuiltTokens(expr hclsyntax.Expression, src []byte) hclwrite.Tokens {
+	if tokens := sourceTokens(expr, src); tokens != nil {
+		return tokens
+	}
+	return m.buildExprTokens(expr, src)
 }
 
 // sourceTokens returns the tokens for expr as written in src, or nil when expr
