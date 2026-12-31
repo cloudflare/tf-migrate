@@ -6,6 +6,7 @@ import (
 
 	"github.com/cloudflare/tf-migrate/internal"
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 
 	"github.com/cloudflare/tf-migrate/internal/transform"
@@ -76,6 +77,21 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		body.RemoveAttribute("min_days_for_renewal")
 	}
 
+	// v4 kept the duration of the token when the config left it out (optional and
+	// computed). v5 defaults it to 8760h, so the first apply resets any other value.
+	if !isSet(body.GetAttribute("duration")) && !ignoresDuration(body) {
+		ctx.Diagnostics = append(ctx.Diagnostics, &hcl.Diagnostic{
+			Severity: hcl.DiagWarning,
+			Summary: fmt.Sprintf(
+				"Action required: check duration on cloudflare_zero_trust_access_service_token.%s", resourceName),
+			Detail: "duration isn't set. v4 kept the duration the token already had, but v5 defaults it to 8760h (one year). " +
+				"If this token uses a different duration, the v5 apply resets it, and a token that never expired " +
+				"stops working after a year.\n\n" +
+				"Look up the current value in state or in the Zero Trust dashboard. If it isn't 8760h, set it before you apply, " +
+				"for example duration = \"forever\".",
+		})
+	}
+
 	// Generate moved block only if resource type was renamed
 	_, newType := m.GetResourceRename()
 	if originalResourceType != newType {
@@ -93,4 +109,32 @@ func (m *V4ToV5Migrator) TransformConfig(ctx *transform.Context, block *hclwrite
 		Blocks:         []*hclwrite.Block{block},
 		RemoveOriginal: false,
 	}, nil
+}
+
+// isSet reports whether attr is in the config with a value other than a literal null.
+func isSet(attr *hclwrite.Attribute) bool {
+	return attr != nil && strings.TrimSpace(string(attr.Expr().BuildTokens(nil).Bytes())) != "null"
+}
+
+// ignoresDuration reports whether lifecycle.ignore_changes covers duration.
+// Terraform then keeps the value from state, so the v5 default has no effect.
+func ignoresDuration(body *hclwrite.Body) bool {
+	lifecycle := tfhcl.FindBlockByType(body, "lifecycle")
+	if lifecycle == nil {
+		return false
+	}
+	attr := lifecycle.Body().GetAttribute("ignore_changes")
+	if attr == nil {
+		return false
+	}
+	for _, tok := range attr.Expr().BuildTokens(nil) {
+		// Terraform also accepts the older quoted form, ignore_changes = ["duration"].
+		if tok.Type != hclsyntax.TokenIdent && tok.Type != hclsyntax.TokenQuotedLit {
+			continue
+		}
+		if name := string(tok.Bytes); name == "all" || name == "duration" {
+			return true
+		}
+	}
+	return false
 }
