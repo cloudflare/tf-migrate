@@ -129,7 +129,7 @@ resource "cloudflare_zero_trust_access_service_token" "no_renewal" {
 			warns bool
 		}{
 			{"  duration             = \"8760h\"\n  min_days_for_renewal = 30\n", true},
-			{"  min_days_for_renewal = var.days\n", true},
+			{"  duration             = var.duration\n  min_days_for_renewal = var.days\n", true},
 			{"  duration             = \"forever\"\n  min_days_for_renewal = 30\n", false},
 			{"  duration             = \"8760h\"\n  min_days_for_renewal = 0\n", false},
 			{"  duration = \"8760h\"\n", false},
@@ -148,6 +148,52 @@ resource "cloudflare_zero_trust_access_service_token" "no_renewal" {
 			assert.Equal(t, hcl.DiagWarning, ctx.Diagnostics[0].Severity)
 			assert.Contains(t, ctx.Diagnostics[0].Summary, "cloudflare_zero_trust_access_service_token.t")
 			assert.Contains(t, ctx.Diagnostics[0].Detail, `duration = "forever"`)
+		}
+	})
+
+	t.Run("DurationNotSetWarns", func(t *testing.T) {
+		const summary = "Action required: check duration on cloudflare_zero_trust_access_service_token.t"
+		for _, tc := range []struct {
+			name         string
+			resourceType string
+			body         string
+			warns        bool
+		}{
+			{"not set", "cloudflare_zero_trust_access_service_token", "", true},
+			{"not set, legacy resource name", "cloudflare_access_service_token", "", true},
+			{"null", "cloudflare_zero_trust_access_service_token", "  duration = null\n", true},
+			{"not set, with min_days_for_renewal", "cloudflare_zero_trust_access_service_token", "  min_days_for_renewal = 30\n", true},
+			{"other attribute ignored", "cloudflare_zero_trust_access_service_token", "  lifecycle {\n    ignore_changes = [name]\n  }\n", true},
+			{"lifecycle without ignore_changes", "cloudflare_zero_trust_access_service_token", "  lifecycle {\n    prevent_destroy = true\n  }\n", true},
+			{"forever", "cloudflare_zero_trust_access_service_token", "  duration = \"forever\"\n", false},
+			{"v5 default", "cloudflare_zero_trust_access_service_token", "  duration = \"8760h\"\n", false},
+			{"variable", "cloudflare_zero_trust_access_service_token", "  duration = var.duration\n", false},
+			{"duration ignored", "cloudflare_zero_trust_access_service_token", "  lifecycle {\n    ignore_changes = [name, duration]\n  }\n", false},
+			{"duration ignored, quoted", "cloudflare_zero_trust_access_service_token", "  lifecycle {\n    ignore_changes = [\"duration\"]\n  }\n", false},
+			{"all ignored", "cloudflare_zero_trust_access_service_token", "  lifecycle {\n    ignore_changes = all\n  }\n", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				input := "resource \"" + tc.resourceType + "\" \"t\" {\n  account_id = \"a\"\n  name = \"t\"\n" + tc.body + "}\n"
+				file, diags := hclwrite.ParseConfig([]byte(input), "test.tf", hcl.InitialPos)
+				require.False(t, diags.HasErrors())
+				ctx := &transform.Context{Filename: "test.tf", CFGFile: file}
+				_, err := migrator.TransformConfig(ctx, file.Body().Blocks()[0])
+				require.NoError(t, err)
+
+				var found hcl.Diagnostics
+				for _, d := range ctx.Diagnostics {
+					if d.Summary == summary {
+						found = append(found, d)
+					}
+				}
+				if !tc.warns {
+					assert.Empty(t, found)
+					return
+				}
+				require.Len(t, found, 1)
+				assert.Equal(t, hcl.DiagWarning, found[0].Severity)
+				assert.Contains(t, found[0].Detail, "8760h")
+			})
 		}
 	})
 }

@@ -271,6 +271,37 @@ resource "cloudflare_zero_trust_access_application" "example" {
 The plan then updates the application in place. If the state has no
 `account_id`, no change is needed.
 
+## Action required: check duration on cloudflare_zero_trust_access_service_token
+
+**Severity:** Warning
+
+**Resources:** `cloudflare_access_service_token`, `cloudflare_zero_trust_access_service_token`
+
+The configuration doesn't set `duration`. v4 kept the duration the token
+already had, but v5 defaults it to `8760h` (one year). The first v5 apply
+resets any other duration, so a token that never expired stops working after a
+year.
+
+Look up the current value in state, with the resource type from your v4
+configuration:
+
+```bash
+terraform state show cloudflare_access_service_token.example
+```
+
+If it isn't `8760h`, set it before you apply:
+
+```hcl
+resource "cloudflare_zero_trust_access_service_token" "example" {
+  account_id = "f037e56e89293a057740de681ac9abbe"
+  name       = "example"
+  duration   = "forever"
+}
+```
+
+There is no warning when `lifecycle.ignore_changes` covers `duration`, because
+Terraform then keeps the value from state.
+
 ## Access policy condition needs manual migration
 
 **Severity:** Warning

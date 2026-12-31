@@ -9,6 +9,7 @@ This guide explains how `cloudflare_access_service_token` / `cloudflare_zero_tru
 | Resource name | `cloudflare_access_service_token` | `cloudflare_zero_trust_access_service_token` | Renamed |
 | Alt resource name | `cloudflare_zero_trust_access_service_token` | `cloudflare_zero_trust_access_service_token` | No change |
 | Removed field | `min_days_for_renewal` | - | Deprecated |
+| Default | `duration` keeps the current value when not set | `duration` defaults to `8760h` | Set it if the token uses another value |
 | Type conversion | `client_secret_version` int | float64 | Numeric type |
 
 
@@ -36,6 +37,7 @@ resource "cloudflare_zero_trust_access_service_token" "example" {
 
 **What Changed:**
 - Resource type: `cloudflare_access_service_token` → `cloudflare_zero_trust_access_service_token`
+- `duration` isn't set, so v5 uses its default of `8760h`. If the token has another duration, such as `forever`, the first v5 apply resets it to one year. tf-migrate warns about this. Set `duration` to the current value before you apply.
 
 ---
 
